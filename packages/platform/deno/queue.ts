@@ -110,7 +110,7 @@ export function createQueue(
         if (options.fetchIntervalSeconds !== undefined) {
           // 保留上次尝试的时间基点，按新周期重新计算到期时间。
           client.prepare(
-            "UPDATE feeds SET next_fetch_at=next_fetch_at+(?-interval_seconds)*1000,interval_seconds=? WHERE interval_seconds<>?",
+            "UPDATE feeds SET next_fetch_at=next_fetch_at+(?-interval_seconds)*1000,interval_seconds=? WHERE interval_seconds<>? AND custom_interval=0",
           ).run(
             options.fetchIntervalSeconds,
             options.fetchIntervalSeconds,

@@ -21,10 +21,15 @@ export const feeds = sqliteTable(
     category: text("category").notNull().default("未分类"),
     keywords: text("keywords", { mode: "json" }).$type<string[]>().notNull()
       .default([]),
+    excludeKeywords: text("exclude_keywords", { mode: "json" }).$type<
+      string[]
+    >().notNull().default([]),
     notificationLimit: integer("notification_limit").notNull().default(10),
     siteUrl: text("site_url").notNull().default(""),
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
     intervalSeconds: integer("interval_seconds").notNull().default(1800),
+    customInterval: integer("custom_interval", { mode: "boolean" }).notNull()
+      .default(false),
     lastFetchedAt: integer("last_fetched_at"),
     nextFetchAt: integer("next_fetch_at").notNull(),
     etag: text("etag"),
@@ -44,6 +49,7 @@ export const feeds = sqliteTable(
       sql`${t.notificationLimit} BETWEEN 1 AND 10`,
     ),
     check("feeds_interval_positive", sql`${t.intervalSeconds} > 0`),
+    check("feeds_custom_interval_valid", sql`${t.customInterval} IN (0,1)`),
     check("feeds_failures_valid", sql`${t.failureCount} >= 0`),
     check("feeds_enabled_valid", sql`${t.enabled} IN (0,1)`),
   ],
@@ -90,7 +96,7 @@ export const notificationChannels = sqliteTable(
   ) => [
     check(
       "channels_type_valid",
-      sql`${t.type} IN ('serverchan','telegram','webhook','slack','discord','feishu','dingtalk','wecom')`,
+      sql`${t.type} IN ('serverchan','telegram')`,
     ),
     check("channels_enabled_valid", sql`${t.enabled} IN (0,1)`),
   ],

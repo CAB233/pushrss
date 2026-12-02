@@ -286,6 +286,29 @@ export async function verifyCloudflare(db: D1Binding) {
         .raw()).length,
       0,
     );
+    // 验证 D1 周期同步尊重 custom_interval=1。
+    const customFeed = await r.feeds.save({
+      id: "cf-custom-interval",
+      url: "https://cf-custom.example/rss",
+      title: "自定义周期",
+      intervalSeconds: 600,
+      customInterval: true,
+      nextFetchAt: time + 600000,
+      createdAt: time,
+      updatedAt: time,
+    });
+    try {
+      await r.feeds.edit(feed.id, {
+        intervalSeconds: 1800,
+        customInterval: false,
+        nextFetchAt: time + 1800000,
+      });
+      await runtime.queue.recover({ fetchIntervalSeconds: 3600 });
+      equal((await r.feeds.get(feed.id))?.intervalSeconds, 3600);
+      equal((await r.feeds.get(customFeed.id))?.intervalSeconds, 600);
+    } finally {
+      await r.feeds.remove(customFeed.id);
+    }
   } finally {
     await r.feeds.remove(feed.id);
     await r.channels.remove(channel.id);

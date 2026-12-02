@@ -69,8 +69,14 @@ function FeedForm({ feed, onDone, categories }: {
   const [title, setTitle] = useState(feed?.title ?? "");
   const [category, setCategory] = useState(feed?.category ?? "");
   const [keywords, setKeywords] = useState(feed?.keywords.join("，") ?? "");
+  const [excludeKeywords, setExcludeKeywords] = useState(
+    feed?.excludeKeywords.join("，") ?? "",
+  );
   const [notificationLimit, setNotificationLimit] = useState(
     String(feed?.notificationLimit ?? 10),
+  );
+  const [intervalMinutes, setIntervalMinutes] = useState(
+    feed?.customInterval ? String(feed.intervalMinutes) : "",
   );
   const [channelIds, setChannelIds] = useState<string[]>(
     feed?.channelIds ?? [],
@@ -103,12 +109,21 @@ function FeedForm({ feed, onDone, categories }: {
     e.preventDefault();
     setSaving(true);
     setError(null);
+    const trimmedInterval = intervalMinutes.trim();
+    const intervalField = trimmedInterval
+      ? { intervalMinutes: Number(trimmedInterval) }
+      : isEdit
+      ? { intervalMinutes: null }
+      : {};
     const body = {
+      url: url.trim(),
       title,
       category,
       keywords: parseKeywords(keywords),
+      excludeKeywords: parseKeywords(excludeKeywords),
+      notificationLimit: Number(notificationLimit),
       channelIds,
-      ...(isEdit ? { notificationLimit: Number(notificationLimit) } : {}),
+      ...intervalField,
     };
     try {
       if (feed) {
@@ -117,18 +132,21 @@ function FeedForm({ feed, onDone, categories }: {
       } else {
         const created = await api<Feed>("/api/feeds", {
           method: "POST",
-          body: { ...body, url },
+          body,
         });
         if (created.status === "error") {
           toast.warning("已添加，但首次抓取失败", {
             description: created.lastError ?? undefined,
           });
-        } else {toast.success("订阅源已添加", {
+        } else {
+          toast.success("订阅源已添加", {
             description:
               `已建立基线，共 ${created.itemCount} 条，后续新内容将自动推送`,
-          });}
+          });
+        }
       }
       await mutate("/api/feeds");
+      mutate("/api/stats");
       onDone();
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存失败");
@@ -159,7 +177,6 @@ function FeedForm({ feed, onDone, categories }: {
             id="feed-url"
             type="url"
             required
-            disabled={isEdit}
             value={url}
             onChange={(e) => {
               setUrl(e.target.value);
@@ -168,25 +185,23 @@ function FeedForm({ feed, onDone, categories }: {
             placeholder="https://example.com/feed.xml"
             className="font-mono text-sm"
           />
-          {!isEdit && (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={checkUrl}
-              disabled={checking || !url.trim()}
-            >
-              {checking
-                ? <Loader2 className="animate-spin" aria-hidden="true" />
-                : <Search aria-hidden="true" />}
-              检测
-            </Button>
-          )}
+          <Button
+            type="button"
+            variant="outline"
+            onClick={checkUrl}
+            disabled={checking || !url.trim()}
+          >
+            {checking
+              ? <Loader2 className="animate-spin" aria-hidden="true" />
+              : <Search aria-hidden="true" />}
+            检测
+          </Button>
         </div>
         {preview && (
           <div className="flex flex-col gap-1 rounded-md bg-accent px-3 py-2 text-sm text-accent-foreground">
             <p className="flex items-center gap-1.5 font-medium">
               <CheckCircle2 className="size-4" aria-hidden="true" />
-              {preview.title || "未命名订阅"} · {preview.itemCount} 条内容
+              {preview.title || "未命名订阅"}，共 {preview.itemCount} 条
             </p>
             {preview.items[0] && (
               <p className="truncate text-xs opacity-80">
@@ -232,6 +247,48 @@ function FeedForm({ feed, onDone, categories }: {
         </p>
       </div>
 
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="feed-exclude-keywords">排除关键词</Label>
+        <Input
+          id="feed-exclude-keywords"
+          value={excludeKeywords}
+          onChange={(e) => setExcludeKeywords(e.target.value)}
+          placeholder="用逗号分隔，命中任一词则不推送"
+        />
+        <p className="text-xs text-muted-foreground">
+          标题或摘要包含任一排除词时跳过推送。
+        </p>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="feed-notification-limit">推送数量上限</Label>
+          <Input
+            id="feed-notification-limit"
+            type="number"
+            min={1}
+            max={10}
+            step={1}
+            required
+            value={notificationLimit}
+            onChange={(e) => setNotificationLimit(e.target.value)}
+          />
+        </div>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="feed-interval-minutes">抓取周期（分钟）</Label>
+          <Input
+            id="feed-interval-minutes"
+            type="number"
+            min={1}
+            max={10080}
+            step={1}
+            value={intervalMinutes}
+            onChange={(e) => setIntervalMinutes(e.target.value)}
+            placeholder="留空使用默认周期"
+          />
+        </div>
+      </div>
+
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-2 text-sm font-medium">推送到</legend>
         {channels.length === 0
@@ -264,22 +321,6 @@ function FeedForm({ feed, onDone, categories }: {
             </div>
           )}
       </fieldset>
-
-      {isEdit && (
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="feed-notification-limit">推送数量上限</Label>
-          <Input
-            id="feed-notification-limit"
-            type="number"
-            min={1}
-            max={10}
-            step={1}
-            required
-            value={notificationLimit}
-            onChange={(e) => setNotificationLimit(e.target.value)}
-          />
-        </div>
-      )}
 
       {error && (
         <p role="alert" className="text-sm text-destructive">

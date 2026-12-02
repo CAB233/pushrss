@@ -21,12 +21,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../ui/select.tsx";
+import { Switch } from "../ui/switch.tsx";
 import { api, CHANNEL_META } from "../../lib/client.ts";
 import type { Channel, ChannelType } from "../../lib/types.ts";
 
 const TYPE_ITEMS = (Object.keys(CHANNEL_META) as ChannelType[]).map((
   value,
 ) => ({ value, label: CHANNEL_META[value].label }));
+
+type ParseModeOption = "none" | "HTML" | "MarkdownV2";
 
 export function ChannelDialog(
   { open, onOpenChange, channel }: {
@@ -37,7 +40,7 @@ export function ChannelDialog(
 ) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         {open && (
           <ChannelForm
             key={channel?.id ?? "new"}
@@ -53,12 +56,25 @@ export function ChannelDialog(
 function ChannelForm(
   { onDone, channel }: { onDone: () => void; channel?: Channel },
 ) {
-  const [type, setType] = useState<ChannelType>(channel?.type ?? "feishu");
+  const [type, setType] = useState<ChannelType>(channel?.type ?? "serverchan");
   const [name, setName] = useState(channel?.name ?? "");
   const [target, setTarget] = useState(
     channel?.type === "telegram" ? channel.targetPreview : "",
   );
   const [token, setToken] = useState("");
+  const [threadId, setThreadId] = useState(
+    channel?.type === "telegram" && channel.threadId != null
+      ? String(channel.threadId)
+      : "",
+  );
+  const [parseMode, setParseMode] = useState<ParseModeOption>(
+    channel?.type === "telegram" && channel.parseMode
+      ? channel.parseMode
+      : "none",
+  );
+  const [disablePreview, setDisablePreview] = useState(
+    channel?.type === "telegram" ? Boolean(channel.disablePreview) : false,
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const meta = CHANNEL_META[type];
@@ -68,6 +84,15 @@ function ChannelForm(
     e.preventDefault();
     setSaving(true);
     setError(null);
+    const trimmedThread = threadId.trim();
+    const telegramOptions = type === "telegram"
+      ? {
+        ...(token.trim() ? { token: token.trim() } : {}),
+        threadId: trimmedThread ? Number(trimmedThread) : null,
+        parseMode: parseMode === "none" ? null : parseMode,
+        disablePreview,
+      }
+      : {};
     try {
       await api(channel ? `/api/channels/${channel.id}` : "/api/channels", {
         method: channel ? "PATCH" : "POST",
@@ -75,9 +100,7 @@ function ChannelForm(
           type,
           name,
           ...(target.trim() ? { target: target.trim() } : {}),
-          ...(type === "telegram" && token.trim()
-            ? { token: token.trim() }
-            : {}),
+          ...telegramOptions,
         },
       });
       toast.success(channel ? "推送渠道已更新" : "推送渠道已添加");
@@ -109,13 +132,25 @@ function ChannelForm(
             value={type}
             onValueChange={(v) => {
               if (!v || v === type) return;
-              setType(v as ChannelType);
-              setTarget(
-                v === channel?.type && v === "telegram"
-                  ? channel.targetPreview
+              const next = v as ChannelType;
+              setType(next);
+              const restoringTelegram = next === channel?.type &&
+                next === "telegram";
+              setTarget(restoringTelegram ? channel.targetPreview : "");
+              setToken("");
+              setThreadId(
+                restoringTelegram && channel.threadId != null
+                  ? String(channel.threadId)
                   : "",
               );
-              setToken("");
+              setParseMode(
+                restoringTelegram && channel.parseMode
+                  ? channel.parseMode
+                  : "none",
+              );
+              setDisablePreview(
+                restoringTelegram ? Boolean(channel.disablePreview) : false,
+              );
             }}
           >
             <SelectTrigger id="channel-type" className="w-full">
@@ -144,7 +179,9 @@ function ChannelForm(
             required
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="如：技术组飞书群"
+            placeholder={type === "telegram"
+              ? "如：个人 Telegram 频道"
+              : "如：个人 Server酱³"}
           />
         </Field>
 
@@ -172,11 +209,7 @@ function ChannelForm(
             id="channel-target"
             required={!preserving}
             autoComplete="off"
-            type={type === "serverchan"
-              ? "password"
-              : type === "telegram"
-              ? "text"
-              : "url"}
+            type={type === "serverchan" ? "password" : "text"}
             value={target}
             onChange={(e) => setTarget(e.target.value)}
             placeholder={preserving
@@ -185,6 +218,56 @@ function ChannelForm(
             className="font-mono text-sm"
           />
         </Field>
+
+        {type === "telegram" && (
+          <>
+            <Field className="gap-2">
+              <FieldLabel htmlFor="channel-thread-id">
+                话题 ID（可选）
+              </FieldLabel>
+              <Input
+                id="channel-thread-id"
+                type="number"
+                min={1}
+                step={1}
+                value={threadId}
+                onChange={(e) => setThreadId(e.target.value)}
+                placeholder="超级群组话题 ID，留空则不指定"
+                className="font-mono text-sm"
+              />
+            </Field>
+
+            <Field className="gap-2">
+              <FieldLabel htmlFor="channel-parse-mode">消息格式</FieldLabel>
+              <Select
+                value={parseMode}
+                onValueChange={(v) => setParseMode(v as ParseModeOption)}
+              >
+                <SelectTrigger id="channel-parse-mode" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="none">纯文本</SelectItem>
+                    <SelectItem value="HTML">HTML</SelectItem>
+                    <SelectItem value="MarkdownV2">MarkdownV2</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+
+            <Field orientation="horizontal" className="justify-between gap-3">
+              <FieldLabel htmlFor="channel-disable-preview">
+                禁用链接预览
+              </FieldLabel>
+              <Switch
+                id="channel-disable-preview"
+                checked={disablePreview}
+                onCheckedChange={setDisablePreview}
+              />
+            </Field>
+          </>
+        )}
       </FieldGroup>
       {error && (
         <p role="alert" className="text-sm text-destructive">

@@ -175,11 +175,41 @@ export async function verifyApi(repositories: Repositories) {
   assert(Array.isArray(await ok("/feeds")));
   assert(Array.isArray(await ok("/channels")));
   assert((await req("/stats?start=-1&end=1")).status === 400);
+  for (
+    const type of [
+      "invalid",
+      "feishu",
+      "dingtalk",
+      "wecom",
+      "webhook",
+      "slack",
+      "discord",
+    ]
+  ) {
+    assert(
+      (await req("/channels", "POST", {
+        type,
+        name: "测试",
+        target: "https://hooks.example/",
+      })).status === 400,
+    );
+  }
   assert(
     (await req("/channels", "POST", {
-      type: "invalid",
-      name: "测试",
-      target: "https://hooks.example/",
+      type: "telegram",
+      name: "非法话题",
+      target: "-100123",
+      token: "123:abc",
+      threadId: 0,
+    })).status === 400,
+  );
+  assert(
+    (await req("/channels", "POST", {
+      type: "telegram",
+      name: "非法格式",
+      target: "-100123",
+      token: "123:abc",
+      parseMode: "Markdown",
     })).status === 400,
   );
   assert(
@@ -195,6 +225,30 @@ export async function verifyApi(repositories: Repositories) {
       keywords: [123],
     })).status === 400,
   );
+  assert(
+    (await req("/feeds", "POST", {
+      url: "https://example.com/rss",
+      excludeKeywords: [123],
+    })).status === 400,
+  );
+  for (const intervalMinutes of [0, -5, 10081, 1.5, "10"]) {
+    assert(
+      (await req("/feeds", "POST", {
+        url: "https://example.com/rss",
+        intervalMinutes,
+      })).status === 400,
+    );
+  }
+  for (const notificationLimit of [0, 11, 1.5, "2"]) {
+    assert(
+      (await req("/feeds", "POST", {
+        url: "https://example.com/rss",
+        notificationLimit,
+      })).status === 400,
+    );
+  }
+  assert((await req("/logs/missing/retry", "POST")).status === 404);
+  assert((await req("/feeds/opml", "POST", { xml: "" })).status === 400);
   assert(
     (await app.request("/api/channels", {
       method: "POST",

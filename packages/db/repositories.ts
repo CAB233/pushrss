@@ -19,11 +19,13 @@ export interface DeliveryLogRow {
   id: string;
   at: number;
   feedTitle: string;
+  channelId: string;
   channelName: string;
   channelType: Channel["type"];
   itemTitle: string;
   itemLink: string | null;
   ok: boolean;
+  retryable: boolean;
   error: string | null;
 }
 export interface FeedDetails {
@@ -61,11 +63,13 @@ export interface Repositories {
           Feed,
           | "category"
           | "keywords"
+          | "excludeKeywords"
           | "notificationLimit"
           | "url"
           | "title"
           | "enabled"
           | "intervalSeconds"
+          | "customInterval"
           | "nextFetchAt"
           | "updatedAt"
         >
@@ -178,8 +182,10 @@ export function createRepositories(db: SqliteRemoteDatabase): Repositories {
           feedTitle: sql<
             string
           >`coalesce(nullif(${s.feeds.title}, ''), ${s.feeds.url}, '渠道测试')`,
+          channelId: s.deliveries.channelId,
           channelName: s.notificationChannels.name,
           channelType: s.notificationChannels.type,
+          itemId: s.deliveries.itemId,
           itemTitle: sql<
             string
           >`coalesce(${s.feedItems.title}, 'PushRSS测试通知')`,
@@ -208,9 +214,10 @@ export function createRepositories(db: SqliteRemoteDatabase): Repositories {
             ),
             asc(s.deliveries.id),
           ).limit(100);
-        return rows.map(({ status, ...row }) => ({
+        return rows.map(({ status, itemId, ...row }) => ({
           ...row,
           ok: status === "sent",
+          retryable: status === "failed" && itemId !== null,
         }));
       },
       async clear() {

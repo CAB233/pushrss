@@ -1,14 +1,6 @@
+import { useSyncExternalStore } from "react";
 import useSWR from "swr";
-import {
-  Bell,
-  Building2,
-  Feather,
-  Gamepad2,
-  Hash,
-  type LucideIcon,
-  Send,
-  Webhook,
-} from "lucide-react";
+import { Bell, type LucideIcon, Send } from "lucide-react";
 import type { Channel, ChannelType, DeliveryLog, Feed } from "./types.ts";
 
 export async function api<T = unknown>(
@@ -44,16 +36,83 @@ export async function api<T = unknown>(
 
 const fetcher = <T>(url: string) => api<T>(url);
 
-export const useFeeds = () =>
-  useSWR<Feed[]>("/api/feeds", fetcher, { refreshInterval: 3000 });
-export const useChannels = () =>
-  useSWR<Channel[]>("/api/channels", fetcher, { refreshInterval: 5000 });
-export const useLogs = () =>
-  useSWR<DeliveryLog[]>("/api/logs", fetcher, { refreshInterval: 15000 });
-export const useStats = () =>
-  useSWR<{ sentToday: number }>("/api/stats", fetcher, {
-    refreshInterval: 5000,
+let boosted = false;
+let boostUntil = 0;
+let boostTimer: ReturnType<typeof setTimeout> | null = null;
+const boostListeners = new Set<() => void>();
+
+function notifyBoostListeners(): void {
+  for (const listener of boostListeners) listener();
+}
+
+function subscribeBoost(listener: () => void): () => void {
+  boostListeners.add(listener);
+  return () => {
+    boostListeners.delete(listener);
+  };
+}
+
+function getBoostSnapshot(): boolean {
+  return boosted;
+}
+
+export function boostPolling(durationMs = 25_000): void {
+  const nextUntil = Date.now() + Math.max(0, durationMs);
+  if (nextUntil > boostUntil) {
+    boostUntil = nextUntil;
+  }
+  if (boostTimer !== null) clearTimeout(boostTimer);
+  boostTimer = setTimeout(() => {
+    boostTimer = null;
+    boostUntil = 0;
+    if (boosted) {
+      boosted = false;
+      notifyBoostListeners();
+    }
+  }, Math.max(0, boostUntil - Date.now()));
+  if (!boosted) {
+    boosted = true;
+    notifyBoostListeners();
+  }
+}
+
+function usePollingBoosted(): boolean {
+  return useSyncExternalStore(subscribeBoost, getBoostSnapshot, () => false);
+}
+
+const BOOST_INTERVAL_MS = 2_500;
+
+export function useFeeds() {
+  const fast = usePollingBoosted();
+  return useSWR<Feed[]>("/api/feeds", fetcher, {
+    refreshInterval: fast ? BOOST_INTERVAL_MS : 30_000,
+    refreshWhenHidden: false,
   });
+}
+
+export function useChannels() {
+  const fast = usePollingBoosted();
+  return useSWR<Channel[]>("/api/channels", fetcher, {
+    refreshInterval: fast ? BOOST_INTERVAL_MS : 30_000,
+    refreshWhenHidden: false,
+  });
+}
+
+export function useLogs() {
+  const fast = usePollingBoosted();
+  return useSWR<DeliveryLog[]>("/api/logs", fetcher, {
+    refreshInterval: fast ? BOOST_INTERVAL_MS : 15_000,
+    refreshWhenHidden: false,
+  });
+}
+
+export function useStats() {
+  const fast = usePollingBoosted();
+  return useSWR<{ sentToday: number }>("/api/stats", fetcher, {
+    refreshInterval: fast ? BOOST_INTERVAL_MS : 30_000,
+    refreshWhenHidden: false,
+  });
+}
 
 export interface ChannelMeta {
   label: string;
@@ -69,47 +128,11 @@ export const CHANNEL_META: Record<ChannelType, ChannelMeta> = {
     targetLabel: "SendKey",
     placeholder: "sctp…",
   },
-  webhook: {
-    label: "通用 Webhook",
-    icon: Webhook,
-    targetLabel: "Webhook 地址",
-    placeholder: "https://example.com/hooks/rss",
-  },
-  feishu: {
-    label: "飞书机器人",
-    icon: Feather,
-    targetLabel: "Webhook 地址",
-    placeholder: "https://open.feishu.cn/open-apis/bot/v2/hook/…",
-  },
-  dingtalk: {
-    label: "钉钉机器人",
-    icon: Bell,
-    targetLabel: "Webhook 地址",
-    placeholder: "https://oapi.dingtalk.com/robot/send?access_token=…",
-  },
-  wecom: {
-    label: "企业微信机器人",
-    icon: Building2,
-    targetLabel: "Webhook 地址",
-    placeholder: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…",
-  },
   telegram: {
     label: "Telegram",
     icon: Send,
     targetLabel: "Chat ID",
     placeholder: "-1001234567890 或 @channel_name",
-  },
-  slack: {
-    label: "Slack",
-    icon: Hash,
-    targetLabel: "Incoming Webhook",
-    placeholder: "https://hooks.slack.com/services/…",
-  },
-  discord: {
-    label: "Discord",
-    icon: Gamepad2,
-    targetLabel: "Webhook 地址",
-    placeholder: "https://discord.com/api/webhooks/…",
   },
 };
 

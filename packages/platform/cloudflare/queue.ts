@@ -123,7 +123,7 @@ export function createCloudflareQueue(
     if (options.scanFeeds !== false) {
       if (options.fetchIntervalSeconds !== undefined) {
         statements.push(stmt(
-          "UPDATE feeds SET next_fetch_at=next_fetch_at+(?-interval_seconds)*1000,interval_seconds=? WHERE interval_seconds<>?",
+          "UPDATE feeds SET next_fetch_at=next_fetch_at+(?-interval_seconds)*1000,interval_seconds=? WHERE interval_seconds<>? AND custom_interval=0",
           options.fetchIntervalSeconds,
           options.fetchIntervalSeconds,
           options.fetchIntervalSeconds,

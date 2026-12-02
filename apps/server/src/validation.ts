@@ -37,6 +37,7 @@ export function feedUrl(value: unknown): string {
 export async function body(
   c: Context,
   keys: string[],
+  maxBytes = 16384,
 ): Promise<Record<string, unknown>> {
   if (
     c.req.header("content-type")?.split(";")[0].trim() !== "application/json"
@@ -50,9 +51,13 @@ export async function body(
       const part = await reader.read();
       if (part.done) break;
       size += part.value.length;
-      if (size > 16384) {
+      if (size > maxBytes) {
         await reader.cancel();
-        throw new ApiError(413, "BODY_TOO_LARGE", "请求体超过 16 KiB");
+        throw new ApiError(
+          413,
+          "BODY_TOO_LARGE",
+          `请求体超过 ${Math.round(maxBytes / 1024)} KiB`,
+        );
       }
       chunks.push(part.value);
     }

@@ -10,6 +10,18 @@
     <meta name="apple-mobile-web-app-title" content="PushRSS" />
     <link rel="manifest" href="/site.webmanifest" />
     <title>PushRSS</title>
+    <script>
+    (() => {
+      try {
+        const pref = localStorage.getItem("pushrss.theme");
+        const dark = pref === "dark" ||
+          (pref !== "light" &&
+            matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.classList.toggle("dark", dark);
+        document.documentElement.style.colorScheme = dark ? "dark" : "light";
+      } catch {}
+    })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

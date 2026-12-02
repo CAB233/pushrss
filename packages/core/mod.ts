@@ -15,3 +15,4 @@ export {
   testChannel,
 } from "./notifications.ts";
 export { handleJob } from "./jobs.ts";
+export { exportOpml, type OpmlEntry, parseOpml } from "./opml.ts";

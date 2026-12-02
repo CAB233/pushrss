@@ -8,11 +8,23 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { mutate } from "swr";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "../ui/alert-dialog.tsx";
 import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
 import { Switch } from "../ui/switch.tsx";
+import { safeLink } from "../../api.ts";
 import {
   api,
+  boostPolling,
   CHANNEL_META,
   relativeTime,
   useChannels,
@@ -25,8 +37,11 @@ export function FeedRow({ feed, onEdit }: { feed: Feed; onEdit: () => void }) {
   const { data: channels = [] } = useChannels();
   const [expanded, setExpanded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const bound = channels.filter((c) => feed.channelIds.includes(c.id));
   const panelId = `feed-items-${feed.id}`;
+  const siteLink = safeLink(feed.siteUrl);
 
   async function toggleEnabled(enabled: boolean) {
     await mutate<Feed[]>(
@@ -46,13 +61,18 @@ export function FeedRow({ feed, onEdit }: { feed: Feed; onEdit: () => void }) {
   }
 
   async function refresh() {
+    if (!feed.enabled) return;
     setRefreshing(true);
     try {
       const r = await api<RefreshResult>(`/api/feeds/${feed.id}/refresh`, {
         method: "POST",
       });
-      if (r.ok) toast.success(`「${feed.title}」已提交抓取任务`);
-      else toast.error("抓取失败", { description: r.error });
+      if (r.ok) {
+        toast.success(`「${feed.title}」已提交抓取任务`);
+        boostPolling();
+      } else {
+        toast.error("抓取失败", { description: r.error });
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "刷新失败");
     } finally {
@@ -64,13 +84,17 @@ export function FeedRow({ feed, onEdit }: { feed: Feed; onEdit: () => void }) {
   }
 
   async function remove() {
-    if (!globalThis.confirm(`确定删除「${feed.title}」吗？`)) return;
+    setDeleting(true);
     try {
       await api(`/api/feeds/${feed.id}`, { method: "DELETE" });
       toast.success("已删除订阅源");
+      setConfirmDelete(false);
       mutate("/api/feeds");
+      mutate("/api/stats");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "删除失败");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -174,7 +198,8 @@ export function FeedRow({ feed, onEdit }: { feed: Feed; onEdit: () => void }) {
               variant="ghost"
               size="icon-sm"
               onClick={refresh}
-              disabled={refreshing}
+              disabled={refreshing || !feed.enabled}
+              title={!feed.enabled ? "订阅源已停用" : "立即抓取"}
               aria-label="立即抓取"
             >
               <RefreshCw
@@ -193,7 +218,7 @@ export function FeedRow({ feed, onEdit }: { feed: Feed; onEdit: () => void }) {
             <Button
               variant="ghost"
               size="icon-sm"
-              onClick={remove}
+              onClick={() => setConfirmDelete(true)}
               aria-label="删除"
               className="hover:text-destructive"
             >
@@ -208,6 +233,19 @@ export function FeedRow({ feed, onEdit }: { feed: Feed; onEdit: () => void }) {
           id={panelId}
           className="border-t border-dashed border-border bg-background/60 px-4 py-3 md:pl-9"
         >
+          {(feed.excludeKeywords.length > 0 || feed.customInterval) && (
+            <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              {feed.excludeKeywords.length > 0 && (
+                <span>排除：{feed.excludeKeywords.join(" / ")}</span>
+              )}
+              {feed.customInterval && (
+                <span className="tabular-nums">
+                  每 {feed.intervalMinutes} 分钟
+                </span>
+              )}
+            </div>
+          )}
+
           {feed.latestItems.length === 0
             ? (
               <p className="text-sm text-muted-foreground">
@@ -215,36 +253,89 @@ export function FeedRow({ feed, onEdit }: { feed: Feed; onEdit: () => void }) {
               </p>
             )
             : (
-              <ol className="flex flex-col gap-2">
-                {feed.latestItems.map((item) => (
-                  <li
-                    key={item.id}
-                    className="flex items-baseline justify-between gap-4 text-sm"
-                  >
-                    <a
-                      href={item.link}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="group flex min-w-0 items-center gap-1.5 hover:text-primary"
+              <ol className="flex flex-col gap-2.5">
+                {feed.latestItems.map((item) => {
+                  const link = safeLink(item.link);
+                  const summary = item.summary.trim();
+                  return (
+                    <li
+                      key={item.id}
+                      className="flex flex-col gap-0.5 text-sm"
                     >
-                      <span className="truncate">{item.title}</span>
-                      <ExternalLink
-                        className="size-3 shrink-0 opacity-0 group-hover:opacity-100"
-                        aria-hidden="true"
-                      />
-                    </a>
-                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                      {relativeTime(item.publishedAt)}
-                    </span>
-                  </li>
-                ))}
+                      <div className="flex items-baseline justify-between gap-4">
+                        {link
+                          ? (
+                            <a
+                              href={link}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="group flex min-w-0 items-center gap-1.5 hover:text-primary"
+                            >
+                              <span className="truncate">{item.title}</span>
+                              <ExternalLink
+                                className="size-3 shrink-0 opacity-0 group-hover:opacity-100"
+                                aria-hidden="true"
+                              />
+                            </a>
+                          )
+                          : <span className="truncate">{item.title}</span>}
+                        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                          {relativeTime(item.publishedAt)}
+                        </span>
+                      </div>
+                      {summary && (
+                        <p className="truncate text-xs text-muted-foreground">
+                          {summary}
+                        </p>
+                      )}
+                    </li>
+                  );
+                })}
               </ol>
             )}
-          <p className="mt-3 text-xs tabular-nums text-muted-foreground">
-            共 {feed.itemCount} 条 · 显示最新 5 条
-          </p>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <p className="tabular-nums">
+              共 {feed.itemCount} 条，显示最新 {feed.latestItems.length} 条
+            </p>
+            {siteLink && (
+              <a
+                href={siteLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 hover:text-foreground hover:underline"
+              >
+                打开站点
+                <ExternalLink className="size-3" aria-hidden="true" />
+              </a>
+            )}
+          </div>
         </div>
       )}
+
+      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>删除订阅源</AlertDialogTitle>
+            <AlertDialogDescription>
+              确定删除「{feed.title}」吗？相关文章和推送绑定会一并移除。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={deleting}
+              onClick={(e) => {
+                e.preventDefault();
+                remove();
+              }}
+            >
+              删除
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </li>
   );
 }

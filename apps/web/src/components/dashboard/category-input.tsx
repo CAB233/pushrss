@@ -44,10 +44,16 @@ export function CategoryInput({
     const updateLayout = () => {
       const fieldBounds = group.getBoundingClientRect();
       const triggerBounds = trigger.getBoundingClientRect();
+      const scaleX = group.offsetWidth > 0 && fieldBounds.width > 0
+        ? fieldBounds.width / group.offsetWidth
+        : 1;
+      const scaleY = group.offsetHeight > 0 && fieldBounds.height > 0
+        ? fieldBounds.height / group.offsetHeight
+        : 1;
       setMenuLayout({
-        width: fieldBounds.width,
-        alignOffset: triggerBounds.right - fieldBounds.right,
-        sideOffset: fieldBounds.bottom - triggerBounds.bottom + 4,
+        width: group.offsetWidth || fieldBounds.width,
+        alignOffset: (triggerBounds.right - fieldBounds.right) / scaleX,
+        sideOffset: (fieldBounds.bottom - triggerBounds.bottom) / scaleY + 4,
       });
     };
 

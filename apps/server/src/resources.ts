@@ -28,8 +28,13 @@ import {
   readBody,
 } from "../../../packages/core/fetch-feed.ts";
 import { parseFeed } from "../../../packages/core/feed.ts";
-import { testChannel } from "../../../packages/core/notifications.ts";
+import { exportOpml, parseOpml } from "../../../packages/core/opml.ts";
+import {
+  retryDelivery,
+  testChannel,
+} from "../../../packages/core/notifications.ts";
 
+const OPML_MAX_BODY_BYTES = 512 * 1024;
 const iso = (time: number | null) =>
   time === null ? null : new Date(time).toISOString();
 async function all<T>(
@@ -41,6 +46,13 @@ async function all<T>(
     rows.push(...page);
     if (page.length < 500) return rows;
   }
+}
+function isUniqueError(error: unknown): boolean {
+  let cause: unknown = error;
+  for (let i = 0; i < 4 && cause instanceof Error; i++, cause = cause.cause) {
+    if (/UNIQUE constraint failed/.test(cause.message)) return true;
+  }
+  return false;
 }
 function checkedUrl(value: unknown): string {
   const url = feedUrl(value);
@@ -70,10 +82,40 @@ function notificationLimit(value: unknown): number {
   }
   return value;
 }
+function intervalMinutes(value: unknown): number | null {
+  if (value === null) return null;
+  if (
+    typeof value !== "number" || !Number.isInteger(value) || value < 1 ||
+    value > 10080
+  ) {
+    throw new ApiError(400, "INVALID_INPUT", "抓取周期须为 1–10080 的整数分钟");
+  }
+  return value;
+}
 function title(value: unknown) {
   return typeof value === "string" && value.length <= 500
     ? value.trim()
     : invalid();
+}
+function telegramThreadId(
+  value: unknown,
+  fallback: number | undefined,
+): number | undefined {
+  if (value === undefined) return fallback;
+  if (value === null) return undefined;
+  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) {
+    return value;
+  }
+  invalid();
+}
+function telegramParseMode(
+  value: unknown,
+  fallback: "HTML" | "MarkdownV2" | undefined,
+): "HTML" | "MarkdownV2" | undefined {
+  if (value === undefined) return fallback;
+  if (value === null) return undefined;
+  if (value === "HTML" || value === "MarkdownV2") return value;
+  invalid();
 }
 function channelConfig(
   type: ChannelType,
@@ -81,37 +123,39 @@ function channelConfig(
   previous?: ReturnType<typeof validateConfig>,
 ) {
   const target = value.target === undefined
-    ? previous &&
-      ("target" in previous
-        ? previous.target
-        : "chatId" in previous
-        ? previous.chatId
-        : previous.sendKey)
+    ? previous && ("chatId" in previous ? previous.chatId : previous.sendKey)
     : string(value.target, 4096);
-  const token = type !== "telegram"
-    ? undefined
-    : value.token === undefined
-    ? previous && "botToken" in previous ? previous.botToken : undefined
+  if (type === "serverchan") {
+    try {
+      return validateConfig(type, { sendKey: target });
+    } catch {
+      invalid();
+    }
+  }
+  const prevTelegram = previous && "botToken" in previous
+    ? previous
+    : undefined;
+  const token = value.token === undefined
+    ? prevTelegram?.botToken
     : string(value.token, 2048);
+  const threadId = telegramThreadId(value.threadId, prevTelegram?.threadId);
+  const parseMode = telegramParseMode(value.parseMode, prevTelegram?.parseMode);
+  const disablePreview = value.disablePreview === undefined
+    ? (prevTelegram?.disablePreview ?? false)
+    : boolean(value.disablePreview);
   try {
-    return validateConfig(
-      type,
-      type === "serverchan" ? { sendKey: target } : type === "telegram"
-        ? {
-          ...previous,
-          botToken: token,
-          chatId: target,
-          disablePreview: previous && "disablePreview" in previous
-            ? previous.disablePreview
-            : false,
-        }
-        : { target },
-    );
+    return validateConfig(type, {
+      botToken: token,
+      chatId: target,
+      threadId,
+      parseMode,
+      disablePreview,
+    });
   } catch {
     invalid();
   }
 }
-/** rss 样例的数组资源与表单契约，复用两种运行平台的持久化仓储和队列。 */
+/** 管理界面资源与表单接口，复用两种运行平台的持久化仓储和队列。 */
 export function createResourceApp(services: ApiServices) {
   const app = new Hono();
   const r = services.repositories, now = services.now ?? Date.now;
@@ -137,7 +181,10 @@ export function createResourceApp(services: ApiServices) {
       category: feed.category,
       enabled: feed.enabled,
       keywords: feed.keywords,
+      excludeKeywords: feed.excludeKeywords,
       notificationLimit: feed.notificationLimit,
+      intervalMinutes: Math.max(1, Math.round(feed.intervalSeconds / 60)),
+      customInterval: feed.customInterval,
       channelIds: bindings.map((b) => b.channelId),
       status: feed.lastError
         ? "error"
@@ -160,6 +207,13 @@ export function createResourceApp(services: ApiServices) {
   }
   async function publicChannel(channel: Channel, details?: ChannelStats) {
     let targetPreview = "凭据待恢复";
+    let telegramOptions:
+      | {
+        threadId: number | null;
+        parseMode: "HTML" | "MarkdownV2" | null;
+        disablePreview: boolean;
+      }
+      | undefined;
     try {
       const config = validateConfig(
         channel.type,
@@ -167,12 +221,16 @@ export function createResourceApp(services: ApiServices) {
           await services.secrets.decrypt(channel.encryptedConfig, channel.id),
         ),
       );
-      // URL 的路径、查询与 SendKey 均包含凭据；列表仅显示公开主机。
-      targetPreview = "target" in config
-        ? `${new URL(config.target).origin}/••••`
-        : "chatId" in config
-        ? config.chatId
-        : "SendKey ••••";
+      if ("chatId" in config) {
+        targetPreview = config.chatId;
+        telegramOptions = {
+          threadId: config.threadId ?? null,
+          parseMode: config.parseMode ?? null,
+          disablePreview: config.disablePreview ?? false,
+        };
+      } else {
+        targetPreview = "SendKey ••••";
+      }
     } catch { /* 密钥恢复后可正常使用原配置 */ }
     const stats = details ?? await r.channels.stats(channel.id);
     return {
@@ -180,8 +238,15 @@ export function createResourceApp(services: ApiServices) {
       name: channel.name,
       type: channel.type,
       targetPreview,
-      hasToken: channel.type === "telegram" || channel.type === "serverchan",
+      hasToken: true,
       enabled: channel.enabled,
+      ...(channel.type === "telegram"
+        ? (telegramOptions ?? {
+          threadId: null,
+          parseMode: null,
+          disablePreview: false,
+        })
+        : {}),
       ...stats,
       lastDeliveryAt: iso(stats.lastDeliveryAt),
       createdAt: iso(channel.createdAt),
@@ -235,6 +300,26 @@ export function createResourceApp(services: ApiServices) {
     await r.logs.clear();
     return c.body(null, 204);
   });
+  app.post("/logs/:id/retry", async (c) => {
+    const id = c.req.param("id");
+    const delivery = required(await r.deliveries.get(id));
+    if (delivery.status !== "failed" || delivery.itemId === null) {
+      throw new ApiError(
+        409,
+        "DELIVERY_NOT_RETRYABLE",
+        "仅支持重试失败的文章推送",
+      );
+    }
+    const retried = await retryDelivery(services, id);
+    if (!retried) {
+      throw new ApiError(
+        409,
+        "DELIVERY_NOT_RETRYABLE",
+        "仅支持重试失败的文章推送",
+      );
+    }
+    return c.json({ ok: true, id }, 202);
+  });
   app.get(
     "/feeds",
     async (c) =>
@@ -244,6 +329,86 @@ export function createResourceApp(services: ApiServices) {
         ),
       ),
   );
+  app.get("/feeds/opml", async (c) => {
+    const feeds = await all(r.feeds.list);
+    const xml = exportOpml(feeds, new Date(now()));
+    return c.body(xml, 200, {
+      "Content-Type": "application/xml; charset=utf-8",
+      "Content-Disposition": 'attachment; filename="pushrss-feeds.opml"',
+    });
+  });
+  app.post("/feeds/opml", async (c) => {
+    const b = await body(c, ["xml", "channelIds"], OPML_MAX_BODY_BYTES);
+    if (typeof b.xml !== "string" || !b.xml.trim()) invalid();
+    const ids = await validChannels(b.channelIds ?? []);
+    let entries;
+    try {
+      entries = parseOpml(b.xml);
+    } catch {
+      throw new ApiError(400, "INVALID_OPML", "请提供有效的 OPML 文件内容");
+    }
+    const existing = new Set((await all(r.feeds.list)).map((feed) => feed.url));
+    let imported = 0;
+    let skipped = 0;
+    const failed: { url: string; reason: string }[] = [];
+    for (const entry of entries) {
+      let url: string;
+      try {
+        url = checkedUrl(entry.url);
+      } catch (cause) {
+        failed.push({
+          url: entry.url,
+          reason: cause instanceof ApiError ? cause.message : "订阅地址无效",
+        });
+        continue;
+      }
+      if (existing.has(url)) {
+        skipped++;
+        continue;
+      }
+      const time = now();
+      let feed: Feed;
+      try {
+        feed = await r.feeds.save({
+          id: crypto.randomUUID(),
+          url,
+          title: entry.title.slice(0, 500),
+          category: entry.category.slice(0, 500) || "未分类",
+          keywords: [],
+          excludeKeywords: [],
+          notificationLimit: 10,
+          enabled: false,
+          intervalSeconds: fetchIntervalSeconds,
+          customInterval: false,
+          nextFetchAt: time + fetchIntervalSeconds * 1000,
+          createdAt: time,
+          updatedAt: time,
+        });
+      } catch (cause) {
+        if (isUniqueError(cause)) {
+          existing.add(url);
+          skipped++;
+        } else {
+          failed.push({ url, reason: "保存订阅源失败" });
+        }
+        continue;
+      }
+      try {
+        await bindings(feed.id, ids);
+        await r.feeds.edit(feed.id, { enabled: true, updatedAt: now() });
+        await services.queue.enqueue(
+          { type: "fetch_feed", feedId: feed.id },
+          now(),
+        );
+        existing.add(url);
+        imported++;
+      } catch {
+        await r.feeds.remove(feed.id);
+        failed.push({ url, reason: "初始化订阅源失败" });
+      }
+    }
+    return c.json({ imported, skipped, failed });
+  });
   app.post("/feeds/preview", async (c) => {
     const b = await body(c, ["url"]), url = checkedUrl(b.url);
     const abort = new AbortController();
@@ -293,23 +458,32 @@ export function createResourceApp(services: ApiServices) {
       "title",
       "category",
       "keywords",
+      "excludeKeywords",
       "notificationLimit",
+      "intervalMinutes",
       "channelIds",
     ]);
     const ids = await validChannels(b.channelIds ?? []), time = now();
+    const customMinutes = b.intervalMinutes === undefined
+      ? null
+      : intervalMinutes(b.intervalMinutes);
+    const intervalSeconds = customMinutes === null
+      ? fetchIntervalSeconds
+      : customMinutes * 60;
     const feed = await r.feeds.save({
       id: crypto.randomUUID(),
       url: checkedUrl(b.url),
       title: title(b.title ?? ""),
       category: title(b.category ?? "") || "未分类",
       keywords: keywords(b.keywords ?? []),
+      excludeKeywords: keywords(b.excludeKeywords ?? []),
       notificationLimit: b.notificationLimit === undefined
         ? 10
         : notificationLimit(b.notificationLimit),
-
       enabled: false,
-      intervalSeconds: fetchIntervalSeconds,
-      nextFetchAt: time + fetchIntervalSeconds * 1000,
+      intervalSeconds,
+      customInterval: customMinutes !== null,
+      nextFetchAt: time + intervalSeconds * 1000,
       createdAt: time,
       updatedAt: time,
     });
@@ -326,24 +500,44 @@ export function createResourceApp(services: ApiServices) {
   app.patch("/feeds/:id", async (c) => {
     const id = c.req.param("id"), old = required(await r.feeds.get(id));
     const b = await body(c, [
+      "url",
       "title",
       "category",
       "keywords",
+      "excludeKeywords",
       "notificationLimit",
+      "intervalMinutes",
       "channelIds",
       "enabled",
     ]);
-    const changes = {
+    const nextInterval = b.intervalMinutes === undefined
+      ? undefined
+      : intervalMinutes(b.intervalMinutes);
+    const nextIntervalSeconds = nextInterval === undefined
+      ? old.intervalSeconds
+      : nextInterval === null
+      ? fetchIntervalSeconds
+      : nextInterval * 60;
+    const changes: Parameters<typeof r.feeds.edit>[1] = {
+      ...(b.url === undefined ? {} : { url: checkedUrl(b.url) }),
       title: b.title === undefined ? old.title : string(b.title),
       category: b.category === undefined
         ? old.category
         : title(b.category) || "未分类",
       keywords: b.keywords === undefined ? old.keywords : keywords(b.keywords),
+      excludeKeywords: b.excludeKeywords === undefined
+        ? old.excludeKeywords
+        : keywords(b.excludeKeywords),
       notificationLimit: b.notificationLimit === undefined
         ? old.notificationLimit
         : notificationLimit(b.notificationLimit),
       enabled: b.enabled === undefined ? old.enabled : boolean(b.enabled),
-
+      ...(nextInterval === undefined ? {} : {
+        intervalSeconds: nextIntervalSeconds,
+        customInterval: nextInterval !== null,
+        nextFetchAt: old.nextFetchAt +
+          (nextIntervalSeconds - old.intervalSeconds) * 1000,
+      }),
       updatedAt: now(),
     };
     if (b.channelIds !== undefined) {
@@ -397,8 +591,16 @@ export function createResourceApp(services: ApiServices) {
       ),
   );
   app.post("/channels", async (c) => {
-    const b = await body(c, ["type", "name", "target", "token"]),
-      type = b.type as ChannelType;
+    const b = await body(c, [
+      "type",
+      "name",
+      "target",
+      "token",
+      "threadId",
+      "parseMode",
+      "disablePreview",
+    ]);
+    const type = b.type as ChannelType;
     if (!CHANNEL_TYPES.includes(type)) invalid();
     const config = channelConfig(type, b);
     const id = crypto.randomUUID(), time = now();
@@ -417,12 +619,25 @@ export function createResourceApp(services: ApiServices) {
     return c.json(await publicChannel(channel), 201);
   });
   app.patch("/channels/:id", async (c) => {
-    const old = required(await r.channels.get(c.req.param("id"))),
-      b = await body(c, ["name", "enabled", "type", "target", "token"]);
+    const old = required(await r.channels.get(c.req.param("id")));
+    const b = await body(c, [
+      "name",
+      "enabled",
+      "type",
+      "target",
+      "token",
+      "threadId",
+      "parseMode",
+      "disablePreview",
+    ]);
     const type = b.type === undefined ? old.type : b.type as ChannelType;
     if (!CHANNEL_TYPES.includes(type)) invalid();
     let encryptedConfig = old.encryptedConfig;
-    if (type !== old.type || b.target !== undefined || b.token !== undefined) {
+    if (
+      type !== old.type || b.target !== undefined || b.token !== undefined ||
+      b.threadId !== undefined || b.parseMode !== undefined ||
+      b.disablePreview !== undefined
+    ) {
       let previous: ReturnType<typeof validateConfig> | undefined;
       if (type === old.type) {
         try {

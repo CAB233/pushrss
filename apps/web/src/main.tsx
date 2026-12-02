@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Loader2, Rss } from "lucide-react";
-import { SWRConfig } from "swr";
+import { mutate, SWRConfig } from "swr";
 import { Toaster } from "sonner";
 import { createApi, createSession } from "./api.ts";
 import { Dashboard } from "./components/dashboard/dashboard.tsx";
@@ -15,9 +15,11 @@ import {
 } from "./components/ui/card.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Label } from "./components/ui/label.tsx";
+import { useTheme } from "./lib/theme.ts";
 import "./style.css";
 
 function App() {
+  const { theme } = useTheme();
   const [session, setSession] = useState<
     "checking" | "signed-in" | "signed-out"
   >("checking");
@@ -26,10 +28,17 @@ function App() {
   useEffect(() => {
     const controller = new AbortController();
     const expired = () => {
+      void mutate(() => true, undefined, { revalidate: false });
       setSession("signed-out");
       setError("登录已过期，请重新输入管理密码");
     };
+    const signedOut = () => {
+      void mutate(() => true, undefined, { revalidate: false });
+      setSession("signed-out");
+      setError("");
+    };
     globalThis.addEventListener("session-expired", expired);
+    globalThis.addEventListener("session-signed-out", signedOut);
     createApi()("/status", "GET", undefined, controller.signal).then(() => {
       if (!controller.signal.aborted) setSession("signed-in");
     }).catch((cause) => {
@@ -41,13 +50,14 @@ function App() {
     return () => {
       controller.abort();
       globalThis.removeEventListener("session-expired", expired);
+      globalThis.removeEventListener("session-signed-out", signedOut);
     };
   }, []);
   if (session === "signed-in") {
     return (
       <SWRConfig value={{ shouldRetryOnError: false }}>
         <Dashboard />
-        <Toaster />
+        <Toaster theme={theme} />
       </SWRConfig>
     );
   }

@@ -188,6 +188,44 @@ export async function verifyFeeds(
       "匹配第一条",
       "匹配第二条",
     ]);
+    // 排除关键词匹配标题与摘要（忽略大小写），被排除文章仍入库去重。
+    await repos.feeds.edit(other, {
+      notificationLimit: 10,
+      keywords: ["发布"],
+      excludeKeywords: ["广告", "SPAM"],
+    });
+    response = () =>
+      new Response(
+        `<rss version="2.0"><channel><title>测试</title>
+      <item><guid>ex-1</guid><title>新版本发布</title><description>正常更新说明</description></item>
+      <item><guid>ex-2</guid><title>新版本发布 广告推广</title><description>普通内容</description></item>
+      <item><guid>ex-3</guid><title>功能发布</title><description>包含 spam 推广</description></item>
+      <item><guid>ex-4</guid><title>无关新闻</title><description>普通内容</description></item>
+      </channel></rss>`,
+      );
+    const excluded = await fetchFeed(repos, other, { fetch: mock, now });
+    if (excluded.status !== "updated") throw new Error("排除关键词抓取失败");
+    equal(excluded.added.length, 4);
+    equal(excluded.notificationItems.map((item) => item.title), ["新版本发布"]);
+    await repos.feeds.edit(other, {
+      keywords: [],
+      excludeKeywords: ["推广"],
+    });
+    response = () =>
+      new Response(
+        `<rss version="2.0"><channel><title>测试</title>
+      <item><guid>ex-5</guid><title>日常更新</title><description>内容正常</description></item>
+      <item><guid>ex-6</guid><title>品牌推广</title><description>内容</description></item>
+      </channel></rss>`,
+      );
+    const excludedAll = await fetchFeed(repos, other, { fetch: mock, now });
+    if (excludedAll.status !== "updated") {
+      throw new Error("空关键词配合排除词抓取失败");
+    }
+    equal(excludedAll.added.length, 2);
+    equal(excludedAll.notificationItems.map((item) => item.title), [
+      "日常更新",
+    ]);
     equal(
       (await fetchFeed(repos, id, { fetch: mock, now, maxBytes: 10 })).status,
       "failed",

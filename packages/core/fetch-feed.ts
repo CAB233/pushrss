@@ -142,17 +142,25 @@ export async function fetchFeed(
         (b.publishedAt ?? -Infinity) - (a.publishedAt ?? -Infinity)
       );
       for (const item of items) {
-        const matches = feed.keywords.length === 0 ||
+        const text = `${item.title} ${
+          (item.summary ?? item.content ?? "").replace(/<[^>]*>/g, " ")
+            .replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(
+              0,
+              280,
+            )
+        }`.toLocaleLowerCase();
+        let matches = feed.keywords.length === 0 ||
           feed.keywords.some((keyword) =>
-            `${item.title} ${
-              (item.summary ?? item.content ?? "").replace(/<[^>]*>/g, " ")
-                .replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(
-                  0,
-                  280,
-                )
-            }`
-              .toLocaleLowerCase().includes(keyword.toLocaleLowerCase())
+            text.includes(keyword.toLocaleLowerCase())
           );
+        if (
+          matches && feed.excludeKeywords.length > 0 &&
+          feed.excludeKeywords.some((keyword) =>
+            text.includes(keyword.toLocaleLowerCase())
+          )
+        ) {
+          matches = false;
+        }
         const notify = !initial && matches &&
           notificationItems.length < feed.notificationLimit;
         const saved = await repos.items.insert({

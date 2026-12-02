@@ -231,6 +231,22 @@ Deno.test("持久化抓取投递：首次基线、崩溃补偿、限流续投、
       },
     });
     assert((await r.feeds.get("feed"))?.nextFetchAt === time + 240000);
+    // 环境变量周期同步仅更新未自定义周期的订阅源，保留自定义周期。
+    await r.feeds.edit("feed", {
+      intervalSeconds: 600,
+      customInterval: true,
+      nextFetchAt: time + 600000,
+    });
+    await r.feeds.edit("bad", {
+      intervalSeconds: 1800,
+      customInterval: false,
+      nextFetchAt: time + 1800000,
+    });
+    q.recover({ fetchIntervalSeconds: 3600 });
+    assert((await r.feeds.get("feed"))?.intervalSeconds === 600);
+    assert((await r.feeds.get("feed"))?.customInterval === true);
+    assert((await r.feeds.get("bad"))?.intervalSeconds === 3600);
+    assert((await r.feeds.get("bad"))?.customInterval === false);
   } finally {
     c.close();
   }

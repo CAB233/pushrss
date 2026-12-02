@@ -2,10 +2,22 @@ import { useState } from "react";
 import { Loader2, Pencil, Plus, Send, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { mutate } from "swr";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "../ui/alert-dialog.tsx";
 import { Button } from "../ui/button.tsx";
+import { Skeleton } from "../ui/skeleton.tsx";
 import { Switch } from "../ui/switch.tsx";
 import {
   api,
+  boostPolling,
   CHANNEL_META,
   relativeTime,
   useChannels,
@@ -46,16 +58,49 @@ export function ChannelsPanel() {
         )
         : isLoading
         ? (
-          <p className="py-10 text-center text-sm text-muted-foreground">
-            加载中…
-          </p>
+          <div
+            role="status"
+            aria-label="加载推送渠道"
+            className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+          >
+            {Array.from({ length: 3 }).map((_, index) => (
+              <div
+                key={index}
+                className="flex flex-col gap-4 rounded-lg border border-border bg-card p-4"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <Skeleton className="size-9 rounded-md" />
+                    <div className="flex flex-col gap-1.5">
+                      <Skeleton className="h-4 w-28" />
+                      <Skeleton className="h-3 w-16" />
+                    </div>
+                  </div>
+                  <Skeleton className="h-5 w-9 rounded-full" />
+                </div>
+                <Skeleton className="h-6 w-full rounded" />
+                <div className="grid grid-cols-3 gap-2">
+                  <Skeleton className="h-8 w-full" />
+                  <Skeleton className="h-8 w-full" />
+                  <Skeleton className="h-8 w-full" />
+                </div>
+                <div className="flex items-center justify-between border-t border-border pt-3">
+                  <Skeleton className="h-8 w-24 rounded-md" />
+                  <div className="flex gap-1">
+                    <Skeleton className="size-8 rounded-md" />
+                    <Skeleton className="size-8 rounded-md" />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
         )
         : !channels?.length
         ? (
           <div className="rounded-lg border border-dashed border-border bg-card">
             <EmptyState
               title="还没有推送渠道"
-              description="支持飞书、钉钉、企业微信、Telegram、Server酱³、Slack、Discord 以及任意自定义 Webhook。"
+              description="目前支持 Server酱³ 和 Telegram 推送渠道。"
               action={
                 <Button
                   variant="outline"
@@ -83,6 +128,8 @@ function ChannelCard({ channel }: { channel: Channel }) {
   const { data: feeds = [] } = useFeeds();
   const [testing, setTesting] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const meta = CHANNEL_META[channel.type];
   const Icon = meta.icon;
   const feedCount =
@@ -110,6 +157,7 @@ function ChannelCard({ channel }: { channel: Channel }) {
     try {
       await api(`/api/channels/${channel.id}/test`, { method: "POST" });
       toast.success(`测试消息已发送到「${channel.name}」`);
+      boostPolling();
     } catch (err) {
       toast.error("测试推送失败", {
         description: err instanceof Error ? err.message : undefined,
@@ -123,18 +171,17 @@ function ChannelCard({ channel }: { channel: Channel }) {
   }
 
   async function remove() {
-    if (
-      !globalThis.confirm(
-        `确定删除渠道「${channel.name}」吗？相关绑定会一并移除。`,
-      )
-    ) return;
+    setDeleting(true);
     try {
       await api(`/api/channels/${channel.id}`, { method: "DELETE" });
       toast.success("已删除渠道");
+      setConfirmDelete(false);
       mutate("/api/channels");
       mutate("/api/feeds");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "删除失败");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -207,7 +254,7 @@ function ChannelCard({ channel }: { channel: Channel }) {
           <Button
             variant="ghost"
             size="icon-sm"
-            onClick={remove}
+            onClick={() => setConfirmDelete(true)}
             aria-label={`删除 ${channel.name}`}
             className="hover:text-destructive"
           >
@@ -215,11 +262,36 @@ function ChannelCard({ channel }: { channel: Channel }) {
           </Button>
         </div>
       </div>
+
       <ChannelDialog
         channel={channel}
         open={editing}
         onOpenChange={setEditing}
       />
+
+      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>删除推送渠道</AlertDialogTitle>
+            <AlertDialogDescription>
+              确定删除渠道「{channel.name}」吗？相关订阅绑定会一并移除。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={deleting}
+              onClick={(e) => {
+                e.preventDefault();
+                remove();
+              }}
+            >
+              删除
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </li>
   );
 }
