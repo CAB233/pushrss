@@ -24,17 +24,68 @@ export async function verifyNotifierProtocol() {
       equal(result.error.includes("1:test"), false);
     }
   }
+  const scConfig = { sendKey: "scx-1-SecretKey" };
+  for (
+    const [status, body, outcome] of [
+      [400, { code: "invalid_body", message: "scx-1-SecretKey" }, "rejected"],
+      [401, { code: "invalid_key", message: "invalid" }, "rejected"],
+      [403, { code: "host_mismatch", message: "mismatch" }, "rejected"],
+      [500, {}, "unknown"],
+      [200, {}, "unknown"],
+      [200, { code: "invalid_title" }, "rejected"],
+    ] as const
+  ) {
+    const n = createNotifiers({
+      fetch: ((url, init) => {
+        equal(String(url), "https://1.max.ft07.com/v1/send");
+        equal(String(url).includes("SecretKey"), false);
+        equal(
+          new Headers(init?.headers).get("Authorization"),
+          "Bearer scx-1-SecretKey",
+        );
+        return Promise.resolve(Response.json(body, { status }));
+      }) as typeof fetch,
+    });
+    const result = await n.serverchan.send(scConfig, message);
+    equal(result.ok, false);
+    if (!result.ok) {
+      equal(result.outcome, outcome);
+      equal(result.retryable, false);
+      equal(result.error.includes("SecretKey"), false);
+    }
+  }
+  const scSuccess = createNotifiers({
+    fetch: ((url, init) => {
+      equal(String(url), "https://1.max.ft07.com/v1/send");
+      equal(
+        new Headers(init?.headers).get("Authorization"),
+        "Bearer scx-1-SecretKey",
+      );
+      return Promise.resolve(
+        Response.json({ pushid: "401", message_id: "401" }),
+      );
+    }) as typeof fetch,
+  });
+  const scSent = await scSuccess.serverchan.send(scConfig, message);
+  if (!scSent.ok) throw new Error("预期 Server酱 Max 发送成功");
+  equal(scSent.externalMessageId, "401");
   const limited = createNotifiers({
-    fetch: (() =>
-      Promise.resolve(
-        new Response("busy", {
+    fetch: ((url, init) => {
+      equal(String(url), "https://1.max.ft07.com/v1/send");
+      equal(
+        new Headers(init?.headers).get("Authorization"),
+        "Bearer scx-1-abc",
+      );
+      return Promise.resolve(
+        new Response(null, {
           status: 429,
           headers: { "Retry-After": "120" },
         }),
-      )) as typeof fetch,
+      );
+    }) as typeof fetch,
   });
   const limit = await limited.serverchan.send(
-    { sendKey: "sctp1tabc" },
+    { sendKey: "scx-1-abc" },
     message,
   );
   if (limit.ok) throw new Error("预期限流");
@@ -115,6 +166,18 @@ export async function verifyNotifierProtocol() {
     equal(failed.error, "通知连接失败，发送结果未知");
     equal(JSON.stringify(logs).includes("1:test"), false);
     equal(JSON.stringify(logs).includes("ECONNRESET"), true);
+    const brokenSc = createNotifiers({
+      fetch: (() =>
+        Promise.reject(
+          new TypeError("scx-1-SecretKey failed", {
+            cause: { code: "ECONNRESET" },
+          }),
+        )) as typeof fetch,
+    });
+    const failedSc = await brokenSc.serverchan.send(scConfig, message);
+    if (failedSc.ok) throw new Error("预期 Server酱 Max 连接失败");
+    equal(failedSc.error, "通知连接失败，发送结果未知");
+    equal(JSON.stringify(logs).includes("SecretKey"), false);
   } finally {
     console.error = originalError;
   }

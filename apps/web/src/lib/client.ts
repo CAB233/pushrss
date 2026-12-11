@@ -123,10 +123,10 @@ export interface ChannelMeta {
 
 export const CHANNEL_META: Record<ChannelType, ChannelMeta> = {
   serverchan: {
-    label: "Server酱³",
+    label: "Server酱 Max",
     icon: Bell,
     targetLabel: "SendKey",
-    placeholder: "sctp…",
+    placeholder: "scx-…",
   },
   telegram: {
     label: "Telegram",

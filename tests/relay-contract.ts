@@ -75,7 +75,7 @@ export async function verifyRelay(repositories: Repositories) {
       const channel = await api("/channels", "POST", {
         type,
         name: `relay-${type}`,
-        target: type === "serverchan" ? "sctp1tRelaySecret" : "-100123",
+        target: type === "serverchan" ? "scx-1-RelaySecret" : "-100123",
         ...(type === "telegram"
           ? {
             token: "123:RelaySecret",

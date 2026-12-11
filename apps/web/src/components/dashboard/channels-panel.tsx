@@ -100,7 +100,7 @@ export function ChannelsPanel() {
           <div className="rounded-lg border border-dashed border-border bg-card">
             <EmptyState
               title="还没有推送渠道"
-              description="目前支持 Server酱³ 和 Telegram 推送渠道。"
+              description="目前支持 Server酱 Max 和 Telegram 推送渠道。"
               action={
                 <Button
                   variant="outline"

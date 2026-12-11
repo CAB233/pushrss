@@ -249,7 +249,7 @@ try {
           await api("/channels", "POST", {
             name: "Live Serverchan",
             type: "serverchan",
-            target: "sctp123tTest",
+            target: "scx-123-Test",
           }),
         );
         for (const format of ["rss", "atom"]) {

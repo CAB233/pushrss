@@ -22,11 +22,17 @@ export async function verifyNotifications(r: Repositories) {
       equal(init?.redirect, "manual");
       equal(new Request(_url, init).redirect, "manual");
       if (String(_url).includes("ft07")) {
-        equal(String(_url), "https://123.push.ft07.com/send/sctp123tabc.send");
+        equal(String(_url), "https://123.max.ft07.com/v1/send");
+        equal(
+          new Headers(init?.headers).get("Authorization"),
+          "Bearer scx-123-abc",
+        );
         const body = JSON.parse(init!.body as string);
         equal(typeof body.title, "string");
         equal(typeof body.desp, "string");
-        return Promise.resolve(Response.json({ code: 0 }));
+        return Promise.resolve(
+          Response.json({ pushid: "401", message_id: "401" }),
+        );
       }
       const body = JSON.parse(init!.body as string);
       lastText = body.text;
@@ -74,7 +80,7 @@ export async function verifyNotifications(r: Repositories) {
     });
     for (
       const [id, type, config] of [[a, "serverchan", {
-        sendKey: "sctp123tabc",
+        sendKey: "scx-123-abc",
       }], [b, "telegram", {
         botToken: "123:abc",
         chatId: "-123",
@@ -112,6 +118,7 @@ export async function verifyNotifications(r: Repositories) {
       sendDelivery(services, aid),
     ]);
     equal(result.sort(), ["sent", "skipped"]);
+    equal((await r.deliveries.get(aid))?.externalMessageId, "401");
     equal(calls, 1);
     equal(await sendDelivery(services, bid), "pending");
     equal((await r.deliveries.get(bid))?.nextAttemptAt, 91000);
@@ -162,6 +169,12 @@ export async function verifyNotifications(r: Repositories) {
     equal(await sendDelivery(services, target.id), "sent");
     await rejects(() =>
       validateConfig("serverchan", { sendKey: "https://evil" })
+    );
+    await rejects(() =>
+      validateConfig("serverchan", { sendKey: "sctp123tabc" })
+    );
+    await rejects(() =>
+      validateConfig("serverchan", { sendKey: "scx-abc-123" })
     );
     await rejects(() =>
       validateConfig("telegram", {

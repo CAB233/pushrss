@@ -54,7 +54,7 @@ export function validateConfig(
   const c = object(value);
   if (
     type === "serverchan" && typeof c.sendKey === "string" &&
-    /^sctp\d+t[A-Za-z0-9_-]+$/.test(c.sendKey)
+    /^scx-(\d+)-[A-Za-z0-9_-]+$/.test(c.sendKey)
   ) return { sendKey: c.sendKey };
   if (
     type === "telegram" && typeof c.botToken === "string" &&
@@ -120,11 +120,15 @@ export function createNotifiers(
     }
     let url: string;
     let payload: Record<string, unknown>;
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
     const text = [message.title, message.body, message.url].filter(Boolean)
       .join("\n\n");
     if ("sendKey" in c) {
-      const shard = /^sctp(\d+)t/.exec(c.sendKey)![1];
-      url = `https://${shard}.push.ft07.com/send/${c.sendKey}.send`;
+      const uid = /^scx-(\d+)-/.exec(c.sendKey)![1];
+      url = `https://${uid}.max.ft07.com/v1/send`;
+      headers.Authorization = `Bearer ${c.sendKey}`;
       payload = {
         title: message.title,
         desp: [message.body, message.url].filter(Boolean).join("\n\n"),
@@ -157,7 +161,7 @@ export function createNotifiers(
       const response = await request(url, {
         method: "POST",
         redirect: "manual",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify(payload),
         signal: abort.signal,
       });
@@ -172,11 +176,12 @@ export function createNotifiers(
       try {
         data = object(await response.json());
       } catch { /* 根据 HTTP 状态判定 */ }
-      const code = type === "telegram" ? data.error_code : data.code;
-      const limited = response.status === 429 || code === 429;
+      const limited = response.status === 429 ||
+        (type === "telegram" && data.error_code === 429);
       if (limited) {
-        const raw = object(data.parameters).retry_after ??
-          response.headers.get("Retry-After");
+        const raw = (type === "telegram"
+          ? object(data.parameters).retry_after
+          : undefined) ?? response.headers.get("Retry-After");
         const seconds = Number(raw);
         return failure(
           "通知渠道限流",
@@ -191,16 +196,27 @@ export function createNotifiers(
         return failure("通知服务异常，发送结果未知", false, "unknown");
       }
       if (!response.ok) return failure(`通知服务 HTTP ${response.status}`);
-      if (type === "serverchan" && code === 0) return { ok: true };
+      if (type === "serverchan") {
+        const id = data.message_id ?? data.pushid;
+        if (
+          (typeof id === "string" && id.trim().length > 0) ||
+          (typeof id === "number" && Number.isSafeInteger(id))
+        ) {
+          return { ok: true, externalMessageId: String(id).trim() };
+        }
+        if (typeof data.code === "string" && data.code.length > 0) {
+          return failure("通知渠道拒绝请求");
+        }
+        return failure("通知响应无效，发送结果未知", false, "unknown");
+      }
       const result = object(data.result);
       if (
         type === "telegram" && data.ok === true &&
         Number.isSafeInteger(result.message_id)
       ) return { ok: true, externalMessageId: String(result.message_id) };
-      if (
-        (type === "serverchan" && typeof code === "number" && code !== 0) ||
-        (type === "telegram" && data.ok === false)
-      ) return failure("通知渠道拒绝请求");
+      if (type === "telegram" && data.ok === false) {
+        return failure("通知渠道拒绝请求");
+      }
       return failure("通知响应无效，发送结果未知", false, "unknown");
     } catch (error) {
       const timedOut = abort.signal.aborted;

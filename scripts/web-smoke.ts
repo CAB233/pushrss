@@ -167,15 +167,15 @@ try {
   await expect(page.getByRole("tab")).toHaveCount(4);
   await expect(page.getByText("还没有订阅源")).toBeVisible();
 
-  // 推送渠道：仅 Server酱³ 与 Telegram
+  // 推送渠道：仅 Server酱 Max 与 Telegram
   await page.getByRole("tab", { name: "推送渠道" }).click();
   await page.getByRole("button", { name: "添加渠道", exact: true }).click();
   const channelDialog = page.getByRole("dialog");
   await channelDialog.getByLabel("渠道类型").click();
   await expect(page.getByRole("option")).toHaveCount(2);
-  await page.getByRole("option", { name: "Server酱³" }).click();
+  await page.getByRole("option", { name: "Server酱 Max" }).click();
   await channelDialog.getByLabel("名称", { exact: true }).fill("Server酱测试");
-  await channelDialog.getByLabel("SendKey").fill("sctp1tBrowserSecret");
+  await channelDialog.getByLabel("SendKey").fill("scx-1-BrowserSecret");
   await channelDialog.getByRole("button", { name: "添加渠道", exact: true })
     .click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -243,7 +243,7 @@ try {
   await expect(page.getByText("每 15 分钟")).toBeVisible();
   await expect(page.getByRole("link", { name: "打开站点" })).toBeVisible();
 
-  // 手动刷新：Telegram 首次推送失败，Server酱³ 成功，广告条目被排除
+  // 手动刷新：Telegram 首次推送失败，Server酱 Max 成功，广告条目被排除
   version = 1;
   failTelegram = true;
   await page.getByRole("button", { name: "立即抓取", exact: true }).click();

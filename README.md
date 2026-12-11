@@ -1,11 +1,11 @@
 # PushRSS
 
-PushRSS 是面向个人使用的 RSS 推送服务，支持 Server酱³ 和 Telegram 推送，可运行在 Docker 或 Cloudflare Workers。
+PushRSS 是面向个人使用的 RSS 推送服务，支持 Server酱 Max 和 Telegram 推送，可运行在 Docker 或 Cloudflare Workers。
 
 ## 主要功能
 
 - 订阅源管理：支持 RSS / Atom 解析、关键词和排除关键词过滤、单源自定义抓取周期、单次推送上限（1–10 条）以及 OPML 导入导出
-- 推送渠道：支持 Server酱³ 和 Telegram（可配置话题 ID、消息格式和禁用链接预览），凭据经主密钥加密存储
+- 推送渠道：支持 Server酱 Max 和 Telegram（可配置话题 ID、消息格式和禁用链接预览），凭据经主密钥加密存储
 - 路由与记录：支持订阅源与渠道路由矩阵、推送记录按状态和渠道筛选，以及失败记录单条重试
 - 管理界面：支持浅色、深色和跟随系统主题切换，顶部栏提供退出登录
 

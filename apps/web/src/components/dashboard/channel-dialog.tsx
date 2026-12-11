@@ -181,7 +181,7 @@ function ChannelForm(
             onChange={(e) => setName(e.target.value)}
             placeholder={type === "telegram"
               ? "如：个人 Telegram 频道"
-              : "如：个人 Server酱³"}
+              : "如：个人 Server酱 Max"}
           />
         </Field>
 
