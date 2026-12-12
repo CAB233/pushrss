@@ -20,10 +20,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-env:
-  DENO_NO_UPDATE_CHECK: "1"
-  WRANGLER_SEND_METRICS: "false"
-
 jobs:
   verify:
     name: Verify
@@ -31,28 +27,18 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
-      - uses: denoland/setup-deno@v2
+      - uses: actions/setup-go@v7
         with:
-          deno-version: "2.9"
+          go-version-file: go.mod
           cache: true
-      - run: deno install --frozen
-      - run: |
-          cp wrangler.jsonc.example wrangler.jsonc
-          deno task verify
-
-  platform:
-    name: Platform Test
-    runs-on: ubuntu-26.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v6
-      - uses: denoland/setup-deno@v2
+      - uses: nubjs/setup-nub@v0
         with:
-          deno-version: "2.9"
-          cache: true
-      - run: |
-          deno install --frozen
-          deno task test:platform
+          nub-version: "0.11.4"
+          node-version: "26"
+          working-directory: web
+          cache-dependency-path: web/nub.lock
+      - run: nub --cwd web ci
+      - run: make verify
 
   docker:
     name: Docker Test
@@ -84,5 +70,6 @@ jobs:
           curl --fail --silent --show-error http://127.0.0.1:18000/ | grep 'id="root"'
           curl --fail --silent --show-error --user admin:ci-test \
             http://127.0.0.1:18000/api/stats
-          docker exec pushrss-ci /bin/deno run -A scripts/backup.ts /data/ci-backup.db
+          docker exec pushrss-ci /pushrss backup /data/ci-backup.db
           docker image inspect pushrss:ci --format '镜像体积：{{.Size}} bytes'
+          docker stats --no-stream --format '运行内存：{{.MemUsage}} ({{.MemPerc}})' pushrss-ci
