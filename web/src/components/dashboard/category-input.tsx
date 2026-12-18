@@ -13,6 +13,7 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from "../ui/input-group.tsx";
+import { cn } from "../../lib/utils.ts";
 
 interface CategoryInputProps {
   id: string;
@@ -64,7 +65,7 @@ export function CategoryInput({
   }, [open]);
 
   return (
-    <InputGroup ref={groupRef} className="min-w-0">
+    <InputGroup ref={groupRef} className="min-w-0 bg-background">
       <InputGroupInput
         id={id}
         value={value}
@@ -79,8 +80,15 @@ export function CategoryInput({
               size="icon-xs"
               aria-label="选择已有分类"
               disabled={categories.length === 0}
+              className="text-muted-foreground hover:text-foreground"
             >
-              <ChevronDown aria-hidden="true" />
+              <ChevronDown
+                className={cn(
+                  "transition-transform duration-150",
+                  open && "rotate-180",
+                )}
+                aria-hidden="true"
+              />
             </InputGroupButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent
@@ -88,7 +96,7 @@ export function CategoryInput({
             alignOffset={menuLayout.alignOffset}
             sideOffset={menuLayout.sideOffset}
             style={{ width: menuLayout.width }}
-            className="max-h-60 min-w-0"
+            className="max-h-60 min-w-0 rounded-lg border-border/80 shadow-md"
           >
             <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
               {categories.map((category) => (

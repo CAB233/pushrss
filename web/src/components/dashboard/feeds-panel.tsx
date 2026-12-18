@@ -1,7 +1,25 @@
 import { useMemo, useState } from "react";
-import { Download, Loader2, Plus, Search, Upload } from "lucide-react";
+import {
+  Download,
+  Loader2,
+  MoreHorizontal,
+  Plus,
+  RefreshCw,
+  Rss,
+  Search,
+  Upload,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
+import { mutate } from "swr";
 import { Button } from "../ui/button.tsx";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "../ui/dropdown-menu.tsx";
 import { Input } from "../ui/input.tsx";
 import {
   Select,
@@ -12,9 +30,11 @@ import {
   SelectValue,
 } from "../ui/select.tsx";
 import { Skeleton } from "../ui/skeleton.tsx";
-import { useFeeds } from "../../lib/client.ts";
-import type { Feed, FeedStatusFilter } from "../../lib/types.ts";
+import { api, boostPolling, useFeeds } from "../../lib/client.ts";
+import type { Feed, FeedStatusFilter, RefreshResult } from "../../lib/types.ts";
+import { cn } from "../../lib/utils.ts";
 import { EmptyState } from "./empty-state.tsx";
+import { FeedDetailSheet } from "./feed-detail-sheet.tsx";
 import { FeedDialog } from "./feed-dialog.tsx";
 import { FeedRow } from "./feed-row.tsx";
 import { OpmlDialog } from "./opml-dialog.tsx";
@@ -29,11 +49,11 @@ const decodeCategory = (value: string) =>
     : null;
 
 const STATUS_FILTERS: readonly { value: FeedStatusFilter; label: string }[] = [
-  { value: "all", label: "全部状态" },
-  { value: "ok", label: "正常" },
+  { value: "all", label: "全部" },
   { value: "error", label: "异常" },
   { value: "disabled", label: "已停用" },
   { value: "unbound", label: "未绑定" },
+  { value: "ok", label: "正常" },
 ];
 
 function matchesStatus(feed: Feed, filter: FeedStatusFilter): boolean {
@@ -66,19 +86,42 @@ export function FeedsPanel({
   const [localStatus, setLocalStatus] = useState<FeedStatusFilter>("all");
   const [dialogOpen, setDialogOpen] = useState(false);
   const [opmlOpen, setOpmlOpen] = useState(false);
+  const [refreshingAll, setRefreshingAll] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [editing, setEditing] = useState<Feed | null>(null);
+  const [selectedFeedId, setSelectedFeedId] = useState<string | null>(null);
 
   const activeStatus = statusFilter ?? localStatus;
   const setStatus = onStatusFilterChange ?? setLocalStatus;
 
   const categories = useMemo(
-    () => Array.from(new Set(feeds?.map((f) => f.category) ?? [])),
+    () =>
+      Array.from(
+        new Set((feeds ?? []).map((f) => f.category).filter(Boolean)),
+      ),
     [feeds],
   );
   const activeCategory = category !== null && categories.includes(category)
     ? category
     : null;
+
+  const statusCounts = useMemo(() => {
+    const list = feeds ?? [];
+    const counts: Record<FeedStatusFilter, number> = {
+      all: list.length,
+      ok: 0,
+      error: 0,
+      disabled: 0,
+      unbound: 0,
+    };
+    for (const feed of list) {
+      if (matchesStatus(feed, "ok")) counts.ok += 1;
+      if (matchesStatus(feed, "error")) counts.error += 1;
+      if (matchesStatus(feed, "disabled")) counts.disabled += 1;
+      if (matchesStatus(feed, "unbound")) counts.unbound += 1;
+    }
+    return counts;
+  }, [feeds]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -91,6 +134,15 @@ export function FeedsPanel({
     );
   }, [feeds, query, activeCategory, activeStatus]);
 
+  const selectedFeed = useMemo(
+    () => (feeds ?? []).find((f) => f.id === selectedFeedId) ?? null,
+    [feeds, selectedFeedId],
+  );
+
+  const hasFilters = Boolean(
+    query.trim() || activeStatus !== "all" || activeCategory !== null,
+  );
+
   function openCreate() {
     setEditing(null);
     setDialogOpen(true);
@@ -99,6 +151,30 @@ export function FeedsPanel({
   function openEdit(feed: Feed) {
     setEditing(feed);
     setDialogOpen(true);
+  }
+
+  function resetFilters() {
+    setQuery("");
+    setCategory(null);
+    setStatus("all");
+  }
+
+  async function refreshAll() {
+    setRefreshingAll(true);
+    try {
+      const results = await api<RefreshResult[]>("/api/feeds/refresh-all", {
+        method: "POST",
+      });
+      boostPolling();
+      toast.success(`已提交 ${results.length} 个订阅源的抓取任务`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "刷新失败");
+    } finally {
+      setRefreshingAll(false);
+      mutate("/api/feeds");
+      mutate("/api/channels");
+      mutate("/api/stats");
+    }
   }
 
   async function exportOpml() {
@@ -135,108 +211,180 @@ export function FeedsPanel({
     }
   }
 
+  const busyMenuAction = refreshingAll || exporting;
+
   return (
-    <section aria-labelledby="feeds-heading" className="flex flex-col gap-4">
+    <section aria-labelledby="feeds-heading" className="flex flex-col gap-3.5">
       <h2 id="feeds-heading" className="sr-only">
         订阅源
       </h2>
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="relative w-full sm:w-56">
-            <Search
-              className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              value={query}
-              onChange={(e) =>
-                setQuery(e.target.value)}
-              placeholder="搜索名称或地址"
-              aria-label="搜索订阅源"
-              className="bg-card pl-8"
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
-            <Select
-              value={activeStatus}
-              onValueChange={(value) =>
-                setStatus(value as FeedStatusFilter)}
+
+      {/* 极简工具栏：搜索 + 唯一主按钮「添加」 + 更多操作菜单 */}
+      <div className="flex items-center gap-2">
+        <div className="relative min-w-0 flex-1">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="搜索名称或地址"
+            aria-label="搜索订阅源"
+            className="h-9 rounded-lg border-border/80 bg-card pl-9 pr-8 shadow-xs"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              aria-label="清空搜索"
+              className="absolute right-2 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
-              <SelectTrigger
-                aria-label="按状态筛选"
-                className="w-full bg-card sm:w-28"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {STATUS_FILTERS.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-            <Select
-              value={activeCategory === null
-                ? ALL_CATEGORY
-                : encodeCategory(activeCategory)}
-              onValueChange={(value) => setCategory(decodeCategory(value))}
-              disabled={categories.length === 0}
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+
+        <Button
+          onClick={openCreate}
+          className="h-9 shrink-0 rounded-lg px-3.5 shadow-xs"
+        >
+          <Plus className="size-4" aria-hidden="true" />
+          <span>添加</span>
+        </Button>
+
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="outline"
+              size="icon"
+              aria-label="更多操作"
+              title="更多操作"
+              className="size-9 shrink-0 rounded-lg border-border/80 bg-card shadow-xs"
             >
-              <SelectTrigger
-                aria-label="按分类筛选"
-                className="w-full bg-card sm:w-36 [&>span]:truncate"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectItem value={ALL_CATEGORY}>全部分类</SelectItem>
-                  {categories.map((c) => (
-                    <SelectItem key={c} value={encodeCategory(c)}>
-                      {c}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="outline"
-            onClick={() => setOpmlOpen(true)}
-          >
-            <Upload aria-hidden="true" />
-            导入 OPML
-          </Button>
-          <Button
-            variant="outline"
-            onClick={exportOpml}
-            disabled={exporting}
-          >
-            {exporting
-              ? <Loader2 className="animate-spin" aria-hidden="true" />
-              : <Download aria-hidden="true" />}
-            导出 OPML
-          </Button>
-          <Button onClick={openCreate}>
-            <Plus aria-hidden="true" />
-            添加订阅源
-          </Button>
-        </div>
+              {busyMenuAction
+                ? <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                : <MoreHorizontal className="size-4" aria-hidden="true" />}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-44">
+            <DropdownMenuItem
+              onSelect={refreshAll}
+              disabled={refreshingAll || !(feeds && feeds.length > 0)}
+            >
+              <RefreshCw
+                className={cn(refreshingAll && "animate-spin")}
+                aria-hidden="true"
+              />
+              {refreshingAll ? "正在抓取全部…" : "立即抓取全部"}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => setOpmlOpen(true)}>
+              <Upload aria-hidden="true" />
+              导入 OPML
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={exportOpml} disabled={exporting}>
+              {exporting
+                ? <Loader2 className="animate-spin" aria-hidden="true" />
+                : <Download aria-hidden="true" />}
+              {exporting ? "正在导出…" : "导出 OPML"}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
-      <div className="overflow-hidden rounded-lg border border-border bg-card">
-        <div className="hidden grid-cols-[1fr_9rem_7rem_6rem_auto] items-center gap-4 border-b border-border bg-muted/60 px-4 py-2 text-xs text-muted-foreground md:grid">
-          <span>订阅源</span>
-          <span>推送渠道</span>
-          <span>上次抓取</span>
-          <span>启用</span>
-          <span className="w-24 text-right">操作</span>
+      {/* 轻量横向可滚动状态胶囊条 + 紧凑分类筛选 */}
+      <div className="flex min-w-0 items-center gap-2">
+        <div
+          role="group"
+          aria-label="按状态筛选"
+          className={cn(
+            "flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+            categories.length > 0 &&
+              "pr-4 [mask-image:linear-gradient(to_right,black_calc(100%-16px),transparent)] sm:pr-0 sm:[mask-image:none]",
+          )}
+        >
+          {STATUS_FILTERS.map((item) => {
+            const count = statusCounts[item.value];
+            const active = activeStatus === item.value;
+            const isErrorPill = item.value === "error";
+            const hasErrors = isErrorPill && count > 0;
+
+            return (
+              <button
+                key={item.value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setStatus(item.value)}
+                className={cn(
+                  "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  active
+                    ? isErrorPill
+                      ? "bg-destructive text-white shadow-xs"
+                      : "bg-primary text-primary-foreground shadow-xs"
+                    : hasErrors
+                    ? "bg-destructive/8 text-destructive ring-1 ring-destructive/20 hover:bg-destructive/14"
+                    : "bg-card/80 text-muted-foreground ring-1 ring-border/75 hover:bg-card hover:text-foreground",
+                )}
+              >
+                {hasErrors && !active && (
+                  <span
+                    className="size-1.5 rounded-full bg-destructive"
+                    aria-hidden="true"
+                  />
+                )}
+                <span>{item.label}</span>
+                <span
+                  className={cn(
+                    "tabular-nums",
+                    active
+                      ? "opacity-80"
+                      : hasErrors
+                      ? "text-destructive/85"
+                      : "text-muted-foreground/75",
+                  )}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
         </div>
+
+        {categories.length > 0 && (
+          <Select
+            value={activeCategory === null
+              ? ALL_CATEGORY
+              : encodeCategory(activeCategory)}
+            onValueChange={(value) => setCategory(decodeCategory(value))}
+          >
+            <SelectTrigger
+              aria-label="按分类筛选"
+              className={cn(
+                "h-8 w-auto max-w-[8.5rem] shrink-0 rounded-full px-3 py-1 text-xs shadow-xs sm:max-w-[11rem] [&>span]:truncate [&_svg]:size-3.5",
+                activeCategory !== null
+                  ? "border-primary/40 bg-primary/10 font-medium text-primary dark:bg-primary/15"
+                  : "border-border/80 bg-card",
+              )}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end">
+              <SelectGroup>
+                <SelectItem value={ALL_CATEGORY}>全部分类</SelectItem>
+                {categories.map((c) => (
+                  <SelectItem key={c} value={encodeCategory(c)}>
+                    {c}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        )}
+      </div>
+
+      {/* 极简订阅源列表卡片 */}
+      <div className="overflow-hidden rounded-xl border border-border/80 bg-card shadow-xs">
         {error
           ? (
             <p
@@ -251,29 +399,28 @@ export function FeedsPanel({
             <div
               role="status"
               aria-label="加载订阅源"
-              className="divide-y divide-border"
+              className="divide-y divide-border/70"
             >
               {Array.from({ length: 4 }).map((_, index) => (
                 <div
                   key={index}
-                  className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-3 px-4 py-3.5 md:grid-cols-[1fr_9rem_7rem_6rem_auto]"
+                  className="flex min-h-[60px] items-center justify-between gap-3 px-4 py-3"
                 >
-                  <div className="col-span-2 flex items-start gap-3 md:col-span-1">
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
                     <Skeleton className="mt-1.5 size-2.5 rounded-full" />
-                    <div className="flex flex-1 flex-col gap-1.5">
-                      <Skeleton className="h-4 w-44 max-w-full" />
-                      <Skeleton className="h-3 w-64 max-w-full" />
+                    <div className="flex flex-1 flex-col gap-2">
+                      <div className="flex items-center gap-2">
+                        <Skeleton className="h-4 w-40 max-w-full" />
+                        <Skeleton className="h-4 w-12 rounded-md" />
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Skeleton className="size-5 rounded-md" />
+                        <Skeleton className="h-3 w-14" />
+                      </div>
                     </div>
                   </div>
-                  <div className="flex gap-1">
-                    <Skeleton className="size-6 rounded" />
-                    <Skeleton className="size-6 rounded" />
-                  </div>
-                  <Skeleton className="hidden h-3 w-14 md:block" />
-                  <Skeleton className="hidden h-5 w-9 rounded-full md:block" />
-                  <div className="hidden w-24 justify-end gap-1 md:flex">
-                    <Skeleton className="size-8 rounded-md" />
-                    <Skeleton className="size-8 rounded-md" />
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Skeleton className="h-5 w-9 rounded-full" />
                     <Skeleton className="size-8 rounded-md" />
                   </div>
                 </div>
@@ -283,18 +430,36 @@ export function FeedsPanel({
           : visible.length === 0
           ? (
             <EmptyState
+              icon={feeds?.length
+                ? <Search aria-hidden="true" />
+                : <Rss aria-hidden="true" />}
               title={feeds?.length ? "没有匹配的订阅源" : "还没有订阅源"}
               description={feeds?.length
                 ? "调整状态、分类或关键词试试。"
-                : "添加一个 RSS 或 Atom 地址即可开始抓取。"}
+                : "添加一个 RSS 或 Atom 地址，即可开始定时抓取与推送。"}
+              action={feeds?.length && hasFilters
+                ? (
+                  <Button variant="outline" size="sm" onClick={resetFilters}>
+                    重置筛选
+                  </Button>
+                )
+                : !feeds?.length
+                ? (
+                  <Button size="sm" onClick={openCreate}>
+                    <Plus aria-hidden="true" />
+                    添加订阅源
+                  </Button>
+                )
+                : undefined}
             />
           )
           : (
-            <ul className="divide-y divide-border">
+            <ul className="divide-y divide-border/70">
               {visible.map((feed) => (
                 <FeedRow
                   key={feed.id}
                   feed={feed}
+                  onSelect={() => setSelectedFeedId(feed.id)}
                   onEdit={() => openEdit(feed)}
                 />
               ))}
@@ -302,6 +467,14 @@ export function FeedsPanel({
           )}
       </div>
 
+      <FeedDetailSheet
+        feed={selectedFeed}
+        open={selectedFeed !== null}
+        onOpenChange={(open) => {
+          if (!open) setSelectedFeedId(null);
+        }}
+        onEdit={openEdit}
+      />
       <FeedDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CheckCircle2, Loader2, Upload } from "lucide-react";
+import { CheckCircle2, FileCode2, Loader2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { mutate } from "swr";
 import { Button } from "../ui/button.tsx";
@@ -31,7 +31,7 @@ interface OpmlDialogProps {
 export function OpmlDialog({ open, onOpenChange }: OpmlDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
+      <DialogContent className="sm:max-w-lg">
         {open && <OpmlForm onClose={() => onOpenChange(false)} />}
       </DialogContent>
     </Dialog>
@@ -101,7 +101,7 @@ function OpmlForm({ onClose }: { onClose: () => void }) {
       <DialogHeader>
         <DialogTitle>导入 OPML</DialogTitle>
         <DialogDescription>
-          上传 .opml 或 .xml 文件，或者直接粘贴 OPML
+          上传 .opml 或 .xml 文件，或直接粘贴 OPML
           内容。已存在的订阅地址会自动跳过。
         </DialogDescription>
       </DialogHeader>
@@ -113,10 +113,12 @@ function OpmlForm({ onClose }: { onClose: () => void }) {
           type="file"
           accept=".opml,.xml,text/xml,application/xml"
           onChange={handleFileChange}
+          className="cursor-pointer file:mr-3 file:rounded-md file:bg-muted file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-foreground"
         />
         {fileName && (
-          <p className="text-xs text-muted-foreground">
-            已读取文件：{fileName}
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <FileCode2 className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">已读取文件：{fileName}</span>
           </p>
         )}
       </div>
@@ -132,18 +134,18 @@ function OpmlForm({ onClose }: { onClose: () => void }) {
             setResult(null);
           }}
           placeholder="选择文件，或在此粘贴 OPML XML 内容"
-          className="font-mono text-xs"
+          className="bg-background font-mono text-xs leading-relaxed"
         />
       </div>
 
       <fieldset className="flex flex-col gap-2">
-        <legend className="mb-2 text-sm font-medium">
+        <legend className="mb-1.5 text-sm font-medium">
           默认推送渠道（可选）
         </legend>
         {channels.length === 0
           ? (
-            <p className="rounded-md border border-dashed border-border px-3 py-3 text-sm text-muted-foreground">
-              还没有推送渠道，导入后可在「路由矩阵」中再绑定。
+            <p className="rounded-lg border border-dashed border-border/80 bg-muted/30 px-3.5 py-3 text-sm text-muted-foreground">
+              还没有推送渠道，导入后可在「推送渠道」中再绑定。
             </p>
           )
           : (
@@ -153,14 +155,14 @@ function OpmlForm({ onClose }: { onClose: () => void }) {
                 return (
                   <Label
                     key={c.id}
-                    className="flex cursor-pointer items-center gap-2 rounded-md border border-border px-3 py-2 font-normal has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-accent"
+                    className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border/80 bg-background px-3 py-2.5 font-normal transition-colors hover:bg-muted/40 has-[[data-state=checked]]:border-primary/60 has-[[data-state=checked]]:bg-primary/5"
                   >
                     <Checkbox
                       checked={channelIds.includes(c.id)}
                       onCheckedChange={(v) => toggleChannel(c.id, v === true)}
                     />
                     <Icon
-                      className="size-4 text-muted-foreground"
+                      className="size-4 shrink-0 text-muted-foreground"
                       aria-hidden="true"
                     />
                     <span className="truncate">{c.name}</span>
@@ -174,10 +176,13 @@ function OpmlForm({ onClose }: { onClose: () => void }) {
       {result && (
         <div
           role="status"
-          className="flex flex-col gap-2 rounded-md border border-border bg-muted/50 px-3 py-2.5 text-sm"
+          className="flex flex-col gap-2 rounded-lg border border-border/80 bg-muted/40 px-3.5 py-3 text-sm"
         >
           <p className="flex items-center gap-1.5 font-medium tabular-nums">
-            <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
+            <CheckCircle2
+              className="size-4 shrink-0 text-emerald-600 dark:text-emerald-500"
+              aria-hidden="true"
+            />
             导入完成：新增 {result.imported} 个，跳过 {result.skipped} 个，失败
             {" "}
             {result.failed.length} 个
@@ -196,7 +201,10 @@ function OpmlForm({ onClose }: { onClose: () => void }) {
       )}
 
       {error && (
-        <p role="alert" className="text-sm text-destructive">
+        <p
+          role="alert"
+          className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive"
+        >
           {error}
         </p>
       )}

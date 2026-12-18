@@ -1,7 +1,7 @@
 import { useState } from "react";
 import {
-  ChevronDown,
-  ExternalLink,
+  FileText,
+  MoreHorizontal,
   Pencil,
   RefreshCw,
   Trash2,
@@ -18,10 +18,15 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "../ui/alert-dialog.tsx";
-import { Badge } from "../ui/badge.tsx";
 import { Button } from "../ui/button.tsx";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "../ui/dropdown-menu.tsx";
 import { Switch } from "../ui/switch.tsx";
-import { safeLink } from "../../api.ts";
 import {
   api,
   boostPolling,
@@ -33,15 +38,25 @@ import type { Feed, RefreshResult } from "../../lib/types.ts";
 import { cn } from "../../lib/utils.ts";
 import { StatusDot } from "./status-dot.tsx";
 
-export function FeedRow({ feed, onEdit }: { feed: Feed; onEdit: () => void }) {
+const MAX_VISIBLE_CHANNELS = 4;
+
+export function FeedRow({
+  feed,
+  onSelect,
+  onEdit,
+}: {
+  feed: Feed;
+  onSelect: () => void;
+  onEdit: () => void;
+}) {
   const { data: channels = [] } = useChannels();
-  const [expanded, setExpanded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+
   const bound = channels.filter((c) => feed.channelIds.includes(c.id));
-  const panelId = `feed-items-${feed.id}`;
-  const siteLink = safeLink(feed.siteUrl);
+  const visibleChannels = bound.slice(0, MAX_VISIBLE_CHANNELS);
+  const extraChannelCount = bound.length - visibleChannels.length;
 
   async function toggleEnabled(enabled: boolean) {
     await mutate<Feed[]>(
@@ -99,219 +114,139 @@ export function FeedRow({ feed, onEdit }: { feed: Feed; onEdit: () => void }) {
   }
 
   return (
-    <li className={cn(!feed.enabled && "bg-muted/40")}>
-      <div className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-3 px-4 py-3 md:grid-cols-[1fr_9rem_7rem_6rem_auto]">
+    <li
+      className={cn(
+        "transition-colors hover:bg-muted/35",
+        !feed.enabled && "bg-muted/25",
+      )}
+    >
+      <div className="flex min-h-[60px] items-center gap-3 px-4 py-3">
         <button
           type="button"
-          onClick={() => setExpanded((v) => !v)}
-          aria-expanded={expanded}
-          aria-controls={panelId}
-          className="col-span-2 flex min-w-0 items-start gap-3 text-left md:col-span-1"
+          onClick={onSelect}
+          className="group -my-1 flex min-w-0 flex-1 items-start gap-3 rounded-md py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <StatusDot status={feed.status} className="mt-1.5" />
-          <span className="flex min-w-0 flex-col gap-0.5">
+          <StatusDot
+            status={feed.status}
+            disabled={!feed.enabled}
+            className="mt-[5px]"
+          />
+          <span className="flex min-w-0 flex-1 flex-col gap-1">
             <span className="flex min-w-0 items-center gap-2">
               <span
                 className={cn(
-                  "truncate font-medium",
+                  "truncate text-[14.5px] font-medium leading-snug text-foreground transition-colors group-hover:text-primary",
                   !feed.enabled && "text-muted-foreground",
                 )}
               >
                 {feed.title}
               </span>
-              <Badge variant="secondary" className="shrink-0 font-normal">
-                {feed.category}
-              </Badge>
-              <ChevronDown
-                className={cn(
-                  "size-4 shrink-0 text-muted-foreground transition-transform",
-                  expanded && "rotate-180",
-                )}
-                aria-hidden="true"
-              />
+              {feed.category && (
+                <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+                  {feed.category}
+                </span>
+              )}
             </span>
-            <span className="truncate font-mono text-xs text-muted-foreground">
-              {feed.url}
-            </span>
+
             {feed.status === "error" && feed.lastError && (
-              <span className="text-xs text-destructive">{feed.lastError}</span>
-            )}
-            {feed.keywords.length > 0 && (
-              <span className="truncate text-xs text-accent-foreground">
-                过滤：{feed.keywords.join(" / ")}
+              <span className="truncate text-xs text-destructive">
+                {feed.lastError}
               </span>
             )}
+
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              {bound.length === 0
+                ? (
+                  <span className="text-muted-foreground/75">
+                    未绑定渠道
+                  </span>
+                )
+                : (
+                  <span
+                    className="inline-flex items-center gap-1"
+                    aria-label="已绑定渠道"
+                  >
+                    {visibleChannels.map((c) => {
+                      const Icon = CHANNEL_META[c.type].icon;
+                      return (
+                        <span
+                          key={c.id}
+                          title={c.name}
+                          className={cn(
+                            "flex size-5 items-center justify-center rounded-md border border-border/75 bg-background text-muted-foreground",
+                            !c.enabled && "opacity-40",
+                          )}
+                        >
+                          <Icon className="size-3" aria-hidden="true" />
+                          <span className="sr-only">{c.name}</span>
+                        </span>
+                      );
+                    })}
+                    {extraChannelCount > 0 && (
+                      <span className="text-[11px] tabular-nums text-muted-foreground">
+                        +{extraChannelCount}
+                      </span>
+                    )}
+                  </span>
+                )}
+              <span className="shrink-0 tabular-nums text-muted-foreground/85">
+                {relativeTime(feed.lastFetchedAt)}
+              </span>
+            </span>
           </span>
         </button>
 
         <div
-          className="flex flex-wrap items-center gap-1"
-          aria-label="已绑定渠道"
+          className="flex shrink-0 items-center gap-1.5 sm:gap-2"
+          onClick={(e) => e.stopPropagation()}
         >
-          {bound.length === 0
-            ? <span className="text-xs text-muted-foreground">未绑定</span>
-            : (
-              bound.map((c) => {
-                const Icon = CHANNEL_META[c.type].icon;
-                return (
-                  <span
-                    key={c.id}
-                    title={c.name}
-                    className={cn(
-                      "flex size-6 items-center justify-center rounded border border-border bg-background",
-                      !c.enabled && "opacity-40",
-                    )}
-                  >
-                    <Icon className="size-3.5" aria-hidden="true" />
-                    <span className="sr-only">{c.name}</span>
-                  </span>
-                );
-              })
-            )}
-        </div>
-
-        <span className="hidden text-xs tabular-nums text-muted-foreground md:block">
-          {relativeTime(feed.lastFetchedAt)}
-        </span>
-
-        <div className="hidden md:block">
           <Switch
             checked={feed.enabled}
             onCheckedChange={toggleEnabled}
             aria-label={`启用 ${feed.title}`}
           />
-        </div>
-
-        <div className="col-span-2 flex items-center justify-between gap-1 md:col-span-1 md:w-24 md:justify-end">
-          <div className="flex items-center gap-2 md:hidden">
-            <Switch
-              checked={feed.enabled}
-              onCheckedChange={toggleEnabled}
-              aria-label={`启用 ${feed.title}`}
-            />
-            <span className="text-xs tabular-nums text-muted-foreground">
-              {relativeTime(feed.lastFetchedAt)}
-            </span>
-          </div>
-          <div className="flex items-center">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={refresh}
-              disabled={refreshing || !feed.enabled}
-              title={!feed.enabled ? "订阅源已停用" : "立即抓取"}
-              aria-label="立即抓取"
-            >
-              <RefreshCw
-                className={cn(refreshing && "animate-spin")}
-                aria-hidden="true"
-              />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={onEdit}
-              aria-label="编辑"
-            >
-              <Pencil aria-hidden="true" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => setConfirmDelete(true)}
-              aria-label="删除"
-              className="hover:text-destructive"
-            >
-              <Trash2 aria-hidden="true" />
-            </Button>
-          </div>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-10 text-muted-foreground hover:text-foreground sm:size-8"
+                aria-label={`更多操作 ${feed.title}`}
+              >
+                <MoreHorizontal className="size-4" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-40">
+              <DropdownMenuItem onSelect={onSelect}>
+                <FileText aria-hidden="true" />
+                查看详情
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={refresh}
+                disabled={refreshing || !feed.enabled}
+              >
+                <RefreshCw
+                  className={cn(refreshing && "animate-spin")}
+                  aria-hidden="true"
+                />
+                {refreshing ? "正在抓取…" : "立即抓取"}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={onEdit}>
+                <Pencil aria-hidden="true" />
+                编辑
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={() => setConfirmDelete(true)}
+                className="text-destructive focus:bg-destructive/10 focus:text-destructive"
+              >
+                <Trash2 aria-hidden="true" />
+                删除
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
-
-      {expanded && (
-        <div
-          id={panelId}
-          className="border-t border-dashed border-border bg-background/60 px-4 py-3 md:pl-9"
-        >
-          {(feed.excludeKeywords.length > 0 || feed.customInterval) && (
-            <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-              {feed.excludeKeywords.length > 0 && (
-                <span>排除：{feed.excludeKeywords.join(" / ")}</span>
-              )}
-              {feed.customInterval && (
-                <span className="tabular-nums">
-                  每 {feed.intervalMinutes} 分钟
-                </span>
-              )}
-            </div>
-          )}
-
-          {feed.latestItems.length === 0
-            ? (
-              <p className="text-sm text-muted-foreground">
-                暂无内容，点击刷新按钮抓取。
-              </p>
-            )
-            : (
-              <ol className="flex flex-col gap-2.5">
-                {feed.latestItems.map((item) => {
-                  const link = safeLink(item.link);
-                  const summary = item.summary.trim();
-                  return (
-                    <li
-                      key={item.id}
-                      className="flex flex-col gap-0.5 text-sm"
-                    >
-                      <div className="flex items-baseline justify-between gap-4">
-                        {link
-                          ? (
-                            <a
-                              href={link}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="group flex min-w-0 items-center gap-1.5 hover:text-primary"
-                            >
-                              <span className="truncate">{item.title}</span>
-                              <ExternalLink
-                                className="size-3 shrink-0 opacity-0 group-hover:opacity-100"
-                                aria-hidden="true"
-                              />
-                            </a>
-                          )
-                          : <span className="truncate">{item.title}</span>}
-                        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                          {relativeTime(item.publishedAt)}
-                        </span>
-                      </div>
-                      {summary && (
-                        <p className="truncate text-xs text-muted-foreground">
-                          {summary}
-                        </p>
-                      )}
-                    </li>
-                  );
-                })}
-              </ol>
-            )}
-
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-            <p className="tabular-nums">
-              共 {feed.itemCount} 条，显示最新 {feed.latestItems.length} 条
-            </p>
-            {siteLink && (
-              <a
-                href={siteLink}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 hover:text-foreground hover:underline"
-              >
-                打开站点
-                <ExternalLink className="size-3" aria-hidden="true" />
-              </a>
-            )}
-          </div>
-        </div>
-      )}
 
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <AlertDialogContent>
