@@ -11,8 +11,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui/dialog.tsx";
+import { Field, FieldGroup, FieldLabel, FieldTitle } from "../ui/field.tsx";
 import { Input } from "../ui/input.tsx";
-import { Field, FieldGroup, FieldLabel } from "../ui/field.tsx";
 import {
   Select,
   SelectContent,
@@ -24,6 +24,7 @@ import {
 import { Switch } from "../ui/switch.tsx";
 import { api, CHANNEL_META } from "../../lib/client.ts";
 import type { Channel, ChannelType } from "../../lib/types.ts";
+import { cn } from "../../lib/utils.ts";
 
 const TYPE_ITEMS = (Object.keys(CHANNEL_META) as ChannelType[]).map((
   value,
@@ -80,6 +81,25 @@ function ChannelForm(
   const meta = CHANNEL_META[type];
   const preserving = channel?.type === type;
 
+  function selectType(next: ChannelType) {
+    if (next === type) return;
+    setType(next);
+    const restoringTelegram = next === channel?.type && next === "telegram";
+    setTarget(restoringTelegram ? channel.targetPreview : "");
+    setToken("");
+    setThreadId(
+      restoringTelegram && channel.threadId != null
+        ? String(channel.threadId)
+        : "",
+    );
+    setParseMode(
+      restoringTelegram && channel.parseMode ? channel.parseMode : "none",
+    );
+    setDisablePreview(
+      restoringTelegram ? Boolean(channel.disablePreview) : false,
+    );
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
@@ -125,51 +145,43 @@ function ChannelForm(
         </DialogDescription>
       </DialogHeader>
 
-      <FieldGroup className="gap-5">
+      <FieldGroup className="gap-4">
         <Field className="gap-2">
-          <FieldLabel htmlFor="channel-type">渠道类型</FieldLabel>
-          <Select
-            value={type}
-            onValueChange={(v) => {
-              if (!v || v === type) return;
-              const next = v as ChannelType;
-              setType(next);
-              const restoringTelegram = next === channel?.type &&
-                next === "telegram";
-              setTarget(restoringTelegram ? channel.targetPreview : "");
-              setToken("");
-              setThreadId(
-                restoringTelegram && channel.threadId != null
-                  ? String(channel.threadId)
-                  : "",
-              );
-              setParseMode(
-                restoringTelegram && channel.parseMode
-                  ? channel.parseMode
-                  : "none",
-              );
-              setDisablePreview(
-                restoringTelegram ? Boolean(channel.disablePreview) : false,
-              );
-            }}
+          <FieldTitle id="channel-type-label">渠道类型</FieldTitle>
+          <div
+            role="radiogroup"
+            aria-labelledby="channel-type-label"
+            className="grid grid-cols-2 gap-2.5"
           >
-            <SelectTrigger id="channel-type" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {TYPE_ITEMS.map((item) => {
-                  const Icon = CHANNEL_META[item.value].icon;
-                  return (
-                    <SelectItem key={item.value} value={item.value}>
-                      <Icon aria-hidden="true" />
-                      {item.label}
-                    </SelectItem>
-                  );
-                })}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
+            {TYPE_ITEMS.map((item) => {
+              const Icon = CHANNEL_META[item.value].icon;
+              const selected = type === item.value;
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => selectType(item.value)}
+                  className={cn(
+                    "flex min-h-[42px] cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                    selected
+                      ? "border-primary bg-primary/[0.08] text-foreground shadow-xs dark:bg-primary/15"
+                      : "border-border bg-card text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                  )}
+                >
+                  <Icon
+                    className={cn(
+                      "size-4 shrink-0",
+                      selected ? "text-primary" : "text-muted-foreground",
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </Field>
 
         <Field className="gap-2">
@@ -220,7 +232,7 @@ function ChannelForm(
         </Field>
 
         {type === "telegram" && (
-          <>
+          <div className="flex flex-col gap-3.5 rounded-lg border border-border/70 bg-muted/35 p-3.5">
             <Field className="gap-2">
               <FieldLabel htmlFor="channel-thread-id">
                 话题 ID（可选）
@@ -233,7 +245,7 @@ function ChannelForm(
                 value={threadId}
                 onChange={(e) => setThreadId(e.target.value)}
                 placeholder="超级群组话题 ID，留空则不指定"
-                className="font-mono text-sm"
+                className="bg-card font-mono text-sm"
               />
             </Field>
 
@@ -243,7 +255,10 @@ function ChannelForm(
                 value={parseMode}
                 onValueChange={(v) => setParseMode(v as ParseModeOption)}
               >
-                <SelectTrigger id="channel-parse-mode" className="w-full">
+                <SelectTrigger
+                  id="channel-parse-mode"
+                  className="w-full bg-card"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -266,9 +281,10 @@ function ChannelForm(
                 onCheckedChange={setDisablePreview}
               />
             </Field>
-          </>
+          </div>
         )}
       </FieldGroup>
+
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {error}
