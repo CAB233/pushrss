@@ -61,12 +61,12 @@ export function SelectItem(
   return (
     <Primitive.Item
       className={cn(
-        "relative flex w-full cursor-default items-center gap-2 rounded-sm py-1.5 pr-8 pl-2 text-sm outline-none focus:bg-accent focus:text-accent-foreground [&_svg]:size-4",
+        "relative flex w-full cursor-default items-center gap-2 rounded-sm py-1.5 pr-8 pl-2 text-sm outline-none focus:bg-accent focus:text-accent-foreground data-[state=checked]:font-medium data-[state=checked]:text-primary [&_svg]:size-4",
         className,
       )}
       {...props}
     >
-      <span className="absolute right-2 flex size-3.5 items-center justify-center">
+      <span className="absolute right-2 flex size-3.5 items-center justify-center text-primary">
         <Primitive.ItemIndicator>
           <Check className="size-4" />
         </Primitive.ItemIndicator>
