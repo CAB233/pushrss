@@ -1,53 +1,79 @@
 import { useState } from "react";
-import { LogOut, Monitor, Moon, RefreshCw, Rss, Sun } from "lucide-react";
+import {
+  Bell,
+  History,
+  LogOut,
+  Monitor,
+  Moon,
+  Rss,
+  Settings,
+  Sun,
+} from "lucide-react";
 import { toast } from "sonner";
 import { mutate } from "swr";
 import { Button } from "../ui/button.tsx";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../ui/dropdown-menu.tsx";
-import {
-  api,
-  boostPolling,
-  useChannels,
-  useFeeds,
-  useStats,
-} from "../../lib/client.ts";
+import { api } from "../../lib/client.ts";
 import { type ThemePreference, useTheme } from "../../lib/theme.ts";
-import type { RefreshResult } from "../../lib/types.ts";
+import { cn } from "../../lib/utils.ts";
 
-export function AppHeader({ onShowErrors }: { onShowErrors?: () => void }) {
-  const { data: feeds } = useFeeds();
-  const { data: channels } = useChannels();
-  const { data: stats } = useStats();
+export type DashboardTab = "feeds" | "channels" | "logs";
+
+export const DASHBOARD_TABS: readonly {
+  id: DashboardTab;
+  label: string;
+  mobileLabel: string;
+  icon: typeof Rss;
+}[] = [
+  { id: "feeds", label: "订阅源", mobileLabel: "订阅源", icon: Rss },
+  { id: "channels", label: "推送渠道", mobileLabel: "渠道", icon: Bell },
+  { id: "logs", label: "推送记录", mobileLabel: "记录", icon: History },
+];
+
+interface AppHeaderProps {
+  tab: DashboardTab;
+  onTabChange: (tab: DashboardTab) => void;
+  feedCount?: number;
+  channelCount?: number;
+  errorFeedCount: number;
+  failedLogCount: number;
+  onShowErrors: () => void;
+}
+
+function handleTabListKeyDown(
+  event: React.KeyboardEvent<HTMLDivElement>,
+  tab: DashboardTab,
+  onTabChange: (next: DashboardTab) => void,
+) {
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  event.preventDefault();
+  const current = DASHBOARD_TABS.findIndex((item) => item.id === tab);
+  const delta = event.key === "ArrowRight" ? 1 : -1;
+  const next =
+    DASHBOARD_TABS[(current + delta + DASHBOARD_TABS.length) % DASHBOARD_TABS.length];
+  onTabChange(next.id);
+}
+
+export function AppHeader({
+  tab,
+  onTabChange,
+  feedCount,
+  channelCount,
+  errorFeedCount,
+  failedLogCount,
+  onShowErrors,
+}: AppHeaderProps) {
   const { theme, setTheme } = useTheme();
-  const [refreshing, setRefreshing] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
-  const pushedToday = stats?.sentToday ?? 0;
-  const failing = feeds?.filter((f) => f.status === "error").length ?? 0;
-  const ThemeIcon = theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
-
-  async function refreshAll() {
-    setRefreshing(true);
-    try {
-      const results = await api<RefreshResult[]>("/api/feeds/refresh-all", {
-        method: "POST",
-      });
-      boostPolling();
-      toast.success(`已提交 ${results.length} 个订阅源的抓取任务`);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "刷新失败");
-    } finally {
-      setRefreshing(false);
-      mutate("/api/feeds");
-      mutate("/api/channels");
-      mutate("/api/stats");
-    }
-  }
 
   async function signOut() {
     setSigningOut(true);
@@ -61,52 +87,115 @@ export function AppHeader({ onShowErrors }: { onShowErrors?: () => void }) {
     }
   }
 
+  const currentTab =
+    DASHBOARD_TABS.find((item) => item.id === tab) ?? DASHBOARD_TABS[0];
+
   return (
-    <header className="border-b border-border bg-card">
-      <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-5 sm:flex-row sm:items-center sm:justify-between md:px-6">
-        <div className="flex items-center gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <Rss className="size-5" aria-hidden="true" />
-          </div>
-          <div className="flex flex-col gap-0.5">
-            <h1 className="text-lg font-semibold leading-tight">PushRSS</h1>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-muted-foreground">
-              <span>
-                {feeds?.length ?? "–"} 个订阅源，{channels?.length ?? "–"}{" "}
-                个渠道，今日推送 {pushedToday} 次
-              </span>
-              {failing > 0 && (
+    <header className="sticky top-0 z-30 h-14 border-b border-border/80 bg-card/85 backdrop-blur-md supports-[backdrop-filter]:bg-card/80">
+      <div className="mx-auto flex h-full max-w-5xl items-center justify-between gap-3 px-4 md:px-6">
+        <h1 className="truncate text-[15px] font-semibold tracking-tight text-foreground md:sr-only">
+          {currentTab.label}
+        </h1>
+
+        <nav aria-label="主导航" className="hidden items-center md:flex">
+          <div
+            role="tablist"
+            aria-label="功能分区"
+            onKeyDown={(e) => handleTabListKeyDown(e, tab, onTabChange)}
+            className="inline-flex items-center gap-1"
+          >
+            {DASHBOARD_TABS.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              const count = item.id === "feeds"
+                ? feedCount
+                : item.id === "channels"
+                ? channelCount
+                : undefined;
+              const hasErrorDot = item.id === "feeds" && errorFeedCount > 0;
+              const hasFailed = item.id === "logs" && failedLogCount > 0;
+
+              return (
                 <button
+                  key={item.id}
                   type="button"
-                  onClick={onShowErrors}
-                  className="inline-flex items-center rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => onTabChange(item.id)}
+                  className={cn(
+                    "inline-flex h-9 items-center gap-2 rounded-lg px-3.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    active
+                      ? "bg-primary/10 font-medium text-primary dark:bg-primary/15"
+                      : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+                  )}
                 >
-                  {failing} 个异常
+                  <Icon className="size-4 shrink-0" aria-hidden="true" />
+                  <span>{item.label}</span>
+                  {count !== undefined && (
+                    <span
+                      className={cn(
+                        "text-xs tabular-nums",
+                        active ? "text-primary/80" : "text-muted-foreground/80",
+                      )}
+                    >
+                      {count}
+                    </span>
+                  )}
+                  {hasErrorDot && (
+                    <span
+                      aria-label={`${errorFeedCount} 个异常订阅源`}
+                      title={`${errorFeedCount} 个异常订阅源`}
+                      className="size-2 shrink-0 rounded-full bg-destructive"
+                    />
+                  )}
+                  {hasFailed && (
+                    <span
+                      aria-label={`${failedLogCount} 条失败记录`}
+                      title={`${failedLogCount} 条失败记录`}
+                      className="inline-flex items-center gap-1 text-xs font-medium tabular-nums text-destructive"
+                    >
+                      <span className="size-2 shrink-0 rounded-full bg-destructive" />
+                      {failedLogCount}
+                    </span>
+                  )}
                 </button>
-              )}
-            </div>
+              );
+            })}
           </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          <Button onClick={refreshAll} disabled={refreshing}>
-            <RefreshCw
-              className={refreshing ? "animate-spin" : undefined}
-              aria-hidden="true"
-            />
-            {refreshing ? "正在抓取…" : "立即抓取全部"}
-          </Button>
+        </nav>
+
+        <div className="flex items-center justify-end gap-1.5">
+          {errorFeedCount > 0 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onShowErrors}
+              aria-label={`查看 ${errorFeedCount} 个异常订阅源`}
+              className="h-8 gap-1.5 rounded-full bg-destructive/10 px-2.5 text-xs font-medium tabular-nums text-destructive hover:bg-destructive/15 hover:text-destructive md:hidden"
+            >
+              <span
+                className="size-1.5 shrink-0 rounded-full bg-destructive"
+                aria-hidden="true"
+              />
+              {errorFeedCount} 异常
+            </Button>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
-                variant="outline"
-                size="icon"
-                aria-label="切换主题"
-                title="切换主题"
+                variant="ghost"
+                size="icon-sm"
+                aria-label="设置"
+                title="外观与账户"
+                className="rounded-lg text-muted-foreground hover:text-foreground"
               >
-                <ThemeIcon aria-hidden="true" />
+                <Settings className="size-4" aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
+                外观主题
+              </DropdownMenuLabel>
               <DropdownMenuRadioGroup
                 value={theme}
                 onValueChange={(value) => setTheme(value as ThemePreference)}
@@ -124,20 +213,86 @@ export function AppHeader({ onShowErrors }: { onShowErrors?: () => void }) {
                   跟随系统
                 </DropdownMenuRadioItem>
               </DropdownMenuRadioGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={() => void signOut()}
+                disabled={signingOut}
+                className="text-destructive focus:bg-destructive/10 focus:text-destructive"
+              >
+                <LogOut aria-hidden="true" />
+                {signingOut ? "正在退出…" : "退出登录"}
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-          <Button
-            variant="outline"
-            size="icon"
-            onClick={signOut}
-            disabled={signingOut}
-            aria-label="退出登录"
-            title="退出登录"
-          >
-            <LogOut aria-hidden="true" />
-          </Button>
         </div>
       </div>
     </header>
+  );
+}
+
+interface MobileBottomNavProps {
+  tab: DashboardTab;
+  onTabChange: (tab: DashboardTab) => void;
+  errorFeedCount: number;
+  failedLogCount: number;
+}
+
+export function MobileBottomNav({
+  tab,
+  onTabChange,
+  errorFeedCount,
+  failedLogCount,
+}: MobileBottomNavProps) {
+  return (
+    <nav
+      aria-label="底部导航"
+      className="fixed inset-x-0 bottom-0 z-30 border-t border-border/80 bg-card/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
+    >
+      <div
+        role="tablist"
+        aria-label="功能分区"
+        onKeyDown={(e) => handleTabListKeyDown(e, tab, onTabChange)}
+        className="mx-auto grid h-14 max-w-md grid-cols-3"
+      >
+        {DASHBOARD_TABS.map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          const showDot =
+            (item.id === "feeds" && errorFeedCount > 0) ||
+            (item.id === "logs" && failedLogCount > 0);
+
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              aria-label={item.label}
+              onClick={() => onTabChange(item.id)}
+              className={cn(
+                "flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                active ? "text-primary" : "text-muted-foreground",
+              )}
+            >
+              <span
+                className={cn(
+                  "relative flex h-7 w-12 items-center justify-center rounded-full transition-colors",
+                  active && "bg-primary/12 dark:bg-primary/18",
+                )}
+              >
+                <Icon className="size-[18px]" aria-hidden="true" />
+                {showDot && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-1 right-2.5 size-2 rounded-full bg-destructive ring-2 ring-card"
+                  />
+                )}
+              </span>
+              <span className="leading-none">{item.mobileLabel}</span>
+            </button>
+          );
+        })}
+      </div>
+    </nav>
   );
 }
