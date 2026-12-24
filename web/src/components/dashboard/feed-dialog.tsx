@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   ChevronDown,
@@ -98,6 +98,21 @@ function FeedForm({
   const [checking, setChecking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [invalidField, setInvalidField] = useState<
+    "limit" | "interval" | null
+  >(null);
+  const limitInputRef = useRef<HTMLInputElement>(null);
+  const intervalInputRef = useRef<HTMLInputElement>(null);
+  const focusPendingRef = useRef<"limit" | "interval" | null>(null);
+
+  useEffect(() => {
+    if (!advancedOpen || !focusPendingRef.current) return;
+    const target = focusPendingRef.current === "limit"
+      ? limitInputRef.current
+      : intervalInputRef.current;
+    focusPendingRef.current = null;
+    target?.focus();
+  }, [advancedOpen, invalidField]);
 
   const configuredAdvancedCount = [
     parseKeywords(keywords).length > 0,
@@ -131,8 +146,14 @@ function FeedForm({
     if (
       !Number.isInteger(limitNum) || limitNum < 1 || limitNum > 10
     ) {
+      setInvalidField("limit");
+      focusPendingRef.current = "limit";
       setAdvancedOpen(true);
       setError("推送数量上限需为 1–10 的整数。");
+      if (advancedOpen) {
+        focusPendingRef.current = null;
+        limitInputRef.current?.focus();
+      }
       return;
     }
     const trimmedInterval = intervalMinutes.trim();
@@ -142,12 +163,19 @@ function FeedForm({
         !Number.isInteger(intervalNum) || intervalNum < 1 ||
         intervalNum > 10080
       ) {
+        setInvalidField("interval");
+        focusPendingRef.current = "interval";
         setAdvancedOpen(true);
         setError("抓取周期需为 1–10080 分钟的整数。");
+        if (advancedOpen) {
+          focusPendingRef.current = null;
+          intervalInputRef.current?.focus();
+        }
         return;
       }
     }
 
+    setInvalidField(null);
     setSaving(true);
     setError(null);
     const intervalField = trimmedInterval
@@ -186,7 +214,6 @@ function FeedForm({
         }
       }
       await mutate("/api/feeds");
-      mutate("/api/stats");
       onDone();
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存失败");
@@ -218,6 +245,10 @@ function FeedForm({
             <Input
               id="feed-url"
               type="url"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               required
               value={url}
               onChange={(e) => {
@@ -225,7 +256,7 @@ function FeedForm({
                 setPreview(null);
               }}
               placeholder="https://example.com/feed.xml"
-              className="bg-background font-mono text-sm"
+              className="bg-background font-mono"
             />
             <Button
               type="button"
@@ -335,7 +366,7 @@ function FeedForm({
             {configuredAdvancedCount > 0 && (
               <Badge
                 variant="secondary"
-                className="rounded-full bg-primary/10 px-2 py-0 text-[11px] font-medium tabular-nums text-primary"
+                className="rounded-full bg-primary/10 px-2 py-0 text-[0.6875rem] font-medium tabular-nums text-primary"
               >
                 已配置 {configuredAdvancedCount} 项
               </Badge>
@@ -359,12 +390,16 @@ function FeedForm({
               <Label htmlFor="feed-keywords">关键词过滤</Label>
               <Input
                 id="feed-keywords"
+                aria-describedby="feed-keywords-help"
                 value={keywords}
                 onChange={(e) => setKeywords(e.target.value)}
                 placeholder="用逗号分隔，留空则推送全部"
                 className="bg-background"
               />
-              <p className="text-xs text-muted-foreground">
+              <p
+                id="feed-keywords-help"
+                className="text-xs text-muted-foreground text-pretty"
+              >
                 仅当标题或摘要包含任一关键词时才推送。
               </p>
             </div>
@@ -373,12 +408,16 @@ function FeedForm({
               <Label htmlFor="feed-exclude-keywords">排除关键词</Label>
               <Input
                 id="feed-exclude-keywords"
+                aria-describedby="feed-exclude-keywords-help"
                 value={excludeKeywords}
                 onChange={(e) => setExcludeKeywords(e.target.value)}
                 placeholder="用逗号分隔，命中任一词则不推送"
                 className="bg-background"
               />
-              <p className="text-xs text-muted-foreground">
+              <p
+                id="feed-exclude-keywords-help"
+                className="text-xs text-muted-foreground text-pretty"
+              >
                 标题或摘要包含任一排除词时跳过推送。
               </p>
             </div>
@@ -387,27 +426,45 @@ function FeedForm({
               <div className="flex flex-col gap-2">
                 <Label htmlFor="feed-notification-limit">推送数量上限</Label>
                 <Input
+                  ref={limitInputRef}
                   id="feed-notification-limit"
                   type="number"
+                  inputMode="numeric"
                   min={1}
                   max={10}
                   step={1}
                   required
+                  aria-invalid={invalidField === "limit" || undefined}
+                  aria-describedby={invalidField === "limit" && error
+                    ? "feed-form-error"
+                    : undefined}
                   value={notificationLimit}
-                  onChange={(e) => setNotificationLimit(e.target.value)}
+                  onChange={(e) => {
+                    setNotificationLimit(e.target.value);
+                    if (invalidField === "limit") setInvalidField(null);
+                  }}
                   className="bg-background tabular-nums"
                 />
               </div>
               <div className="flex flex-col gap-2">
                 <Label htmlFor="feed-interval-minutes">抓取周期（分钟）</Label>
                 <Input
+                  ref={intervalInputRef}
                   id="feed-interval-minutes"
                   type="number"
+                  inputMode="numeric"
                   min={1}
                   max={10080}
                   step={1}
+                  aria-invalid={invalidField === "interval" || undefined}
+                  aria-describedby={invalidField === "interval" && error
+                    ? "feed-form-error"
+                    : undefined}
                   value={intervalMinutes}
-                  onChange={(e) => setIntervalMinutes(e.target.value)}
+                  onChange={(e) => {
+                    setIntervalMinutes(e.target.value);
+                    if (invalidField === "interval") setInvalidField(null);
+                  }}
                   placeholder="留空使用默认周期"
                   className="bg-background tabular-nums"
                 />
@@ -419,6 +476,7 @@ function FeedForm({
 
       {error && (
         <p
+          id="feed-form-error"
           role="alert"
           className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive"
         >

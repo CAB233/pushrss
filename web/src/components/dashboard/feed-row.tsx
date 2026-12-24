@@ -31,10 +31,10 @@ import {
   api,
   boostPolling,
   CHANNEL_META,
+  formatDateTime,
   relativeTime,
-  useChannels,
 } from "../../lib/client.ts";
-import type { Feed, RefreshResult } from "../../lib/types.ts";
+import type { Channel, Feed, RefreshResult } from "../../lib/types.ts";
 import { cn } from "../../lib/utils.ts";
 import { StatusDot } from "./status-dot.tsx";
 
@@ -42,19 +42,22 @@ const MAX_VISIBLE_CHANNELS = 4;
 
 export function FeedRow({
   feed,
+  channelsById,
   onSelect,
   onEdit,
 }: {
   feed: Feed;
+  channelsById: ReadonlyMap<string, Channel>;
   onSelect: () => void;
   onEdit: () => void;
 }) {
-  const { data: channels = [] } = useChannels();
   const [refreshing, setRefreshing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  const bound = channels.filter((c) => feed.channelIds.includes(c.id));
+  const bound = feed.channelIds
+    .map((id) => channelsById.get(id))
+    .filter((channel): channel is Channel => Boolean(channel));
   const visibleChannels = bound.slice(0, MAX_VISIBLE_CHANNELS);
   const extraChannelCount = bound.length - visibleChannels.length;
 
@@ -94,7 +97,6 @@ export function FeedRow({
       setRefreshing(false);
       mutate("/api/feeds");
       mutate("/api/channels");
-      mutate("/api/stats");
     }
   }
 
@@ -105,7 +107,6 @@ export function FeedRow({
       toast.success("已删除订阅源");
       setConfirmDelete(false);
       mutate("/api/feeds");
-      mutate("/api/stats");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "删除失败");
     } finally {
@@ -135,14 +136,14 @@ export function FeedRow({
             <span className="flex min-w-0 items-center gap-2">
               <span
                 className={cn(
-                  "truncate text-[14.5px] font-medium leading-snug text-foreground transition-colors group-hover:text-primary",
+                  "truncate text-[0.90625rem] font-medium leading-snug text-foreground transition-colors group-hover:text-primary",
                   !feed.enabled && "text-muted-foreground",
                 )}
               >
                 {feed.title}
               </span>
               {feed.category && (
-                <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+                <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[0.6875rem] font-normal text-muted-foreground">
                   {feed.category}
                 </span>
               )}
@@ -157,15 +158,13 @@ export function FeedRow({
             <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
               {bound.length === 0
                 ? (
-                  <span className="text-muted-foreground/75">
+                  <span className="text-muted-foreground">
                     未绑定渠道
                   </span>
                 )
                 : (
-                  <span
-                    className="inline-flex items-center gap-1"
-                    aria-label="已绑定渠道"
-                  >
+                  <span className="inline-flex items-center gap-1">
+                    <span className="sr-only">已绑定渠道：</span>
                     {visibleChannels.map((c) => {
                       const Icon = CHANNEL_META[c.type].icon;
                       return (
@@ -183,23 +182,32 @@ export function FeedRow({
                       );
                     })}
                     {extraChannelCount > 0 && (
-                      <span className="text-[11px] tabular-nums text-muted-foreground">
+                      <span className="text-[0.6875rem] tabular-nums text-muted-foreground">
                         +{extraChannelCount}
                       </span>
                     )}
                   </span>
                 )}
-              <span className="shrink-0 tabular-nums text-muted-foreground/85">
-                {relativeTime(feed.lastFetchedAt)}
-              </span>
+              {feed.lastFetchedAt
+                ? (
+                  <time
+                    dateTime={feed.lastFetchedAt}
+                    title={formatDateTime(feed.lastFetchedAt)}
+                    className="shrink-0 tabular-nums text-muted-foreground"
+                  >
+                    {relativeTime(feed.lastFetchedAt)}
+                  </time>
+                )
+                : (
+                  <span className="shrink-0 tabular-nums text-muted-foreground">
+                    从未
+                  </span>
+                )}
             </span>
           </span>
         </button>
 
-        <div
-          className="flex shrink-0 items-center gap-1.5 sm:gap-2"
-          onClick={(e) => e.stopPropagation()}
-        >
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <Switch
             checked={feed.enabled}
             onCheckedChange={toggleEnabled}

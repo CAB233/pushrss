@@ -23,10 +23,12 @@ const STYLES: Record<FeedStatus, { dot: string; ring: string; label: string }> =
 export function StatusDot({
   status,
   disabled = false,
+  decorative = false,
   className,
 }: {
   status: FeedStatus;
   disabled?: boolean;
+  decorative?: boolean;
   className?: string;
 }) {
   const style = disabled
@@ -43,16 +45,20 @@ export function StatusDot({
         "relative inline-flex size-2.5 shrink-0 items-center justify-center",
         className,
       )}
-      title={style.label}
+      aria-hidden={decorative || undefined}
+      title={decorative ? undefined : style.label}
     >
       <span
+        data-slot="status-dot"
+        data-status={status}
+        data-disabled={disabled ? "true" : undefined}
         className={cn(
           "inline-flex size-2 rounded-full ring-[3px]",
           style.dot,
           style.ring,
         )}
       />
-      <span className="sr-only">{style.label}</span>
+      {!decorative && <span className="sr-only">{style.label}</span>}
     </span>
   );
 }

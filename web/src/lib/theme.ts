@@ -38,7 +38,11 @@ function applyThemeToDom(pref: ThemePreference, systemDark: boolean): void {
   if (!doc?.documentElement) return;
   const dark = pref === "dark" || (pref === "system" && systemDark);
   doc.documentElement.classList.toggle("dark", dark);
-  doc.documentElement.style.colorScheme = dark ? "dark" : "light";
+  doc.documentElement.style.removeProperty("color-scheme");
+  const meta = doc.querySelector('meta[name="color-scheme"]');
+  if (meta) {
+    meta.setAttribute("content", pref === "system" ? "light dark" : pref);
+  }
 }
 
 function notify(): void {
@@ -61,8 +65,10 @@ function ensureInitialized(): void {
   }
 
   globalThis.addEventListener?.("storage", (event: StorageEvent) => {
-    if (event.key !== STORAGE_KEY) return;
-    currentTheme = isThemePreference(event.newValue)
+    if (event.key !== STORAGE_KEY && event.key !== null) return;
+    currentTheme = event.key === null
+      ? readStoredPreference()
+      : isThemePreference(event.newValue)
       ? event.newValue
       : "system";
     applyThemeToDom(currentTheme, currentSystemDark);
@@ -89,11 +95,19 @@ export function getResolvedTheme(): ResolvedTheme {
     : "light";
 }
 
+export function getSystemTheme(): ResolvedTheme {
+  return currentSystemDark ? "dark" : "light";
+}
+
 export function setThemePreference(next: ThemePreference): void {
   ensureInitialized();
   currentTheme = next;
   try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, next);
+    if (next === "system") {
+      globalThis.localStorage?.removeItem(STORAGE_KEY);
+    } else {
+      globalThis.localStorage?.setItem(STORAGE_KEY, next);
+    }
   } catch {
     // Ignore storage write errors in restricted browsing modes.
   }
@@ -104,6 +118,7 @@ export function setThemePreference(next: ThemePreference): void {
 export function useTheme(): {
   theme: ThemePreference;
   resolvedTheme: ResolvedTheme;
+  systemTheme: ResolvedTheme;
   setTheme: (next: ThemePreference) => void;
 } {
   const theme = useSyncExternalStore(
@@ -116,5 +131,10 @@ export function useTheme(): {
     getResolvedTheme,
     () => "light" as ResolvedTheme,
   );
-  return { theme, resolvedTheme, setTheme: setThemePreference };
+  const systemTheme = useSyncExternalStore(
+    subscribe,
+    getSystemTheme,
+    () => "light" as ResolvedTheme,
+  );
+  return { theme, resolvedTheme, systemTheme, setTheme: setThemePreference };
 }

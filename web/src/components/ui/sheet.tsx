@@ -120,7 +120,7 @@ function SheetTitle({
     <DialogPrimitive.Title
       data-slot="sheet-title"
       className={cn(
-        "text-base font-semibold leading-snug tracking-tight text-foreground",
+        "text-base font-semibold leading-snug tracking-tight text-foreground text-balance",
         className,
       )}
       {...props}
@@ -135,7 +135,7 @@ function SheetDescription({
   return (
     <DialogPrimitive.Description
       data-slot="sheet-description"
-      className={cn("text-sm text-muted-foreground", className)}
+      className={cn("text-sm text-muted-foreground text-pretty", className)}
       {...props}
     />
   );
@@ -145,7 +145,7 @@ function SheetBody({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="sheet-body"
-      className={cn("flex-1 overflow-y-auto px-5 py-4", className)}
+      className={cn("flex-1 overflow-y-auto overscroll-contain px-5 py-4", className)}
       {...props}
     />
   );

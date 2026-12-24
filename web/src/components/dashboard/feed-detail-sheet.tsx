@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   Check,
@@ -26,6 +26,7 @@ import {
   api,
   boostPolling,
   CHANNEL_META,
+  formatDateTime,
   relativeTime,
   useChannels,
 } from "../../lib/client.ts";
@@ -76,6 +77,21 @@ export function FeedDetailSheet({
   const { data: channels = [] } = useChannels();
   const [refreshing, setRefreshing] = useState(false);
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setCopied(false);
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = null;
+    }
+    return () => {
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, [feed?.id, open]);
 
   const bound = feed
     ? channels.filter((c) => feed.channelIds.includes(c.id))
@@ -89,7 +105,13 @@ export function FeedDetailSheet({
       await navigator.clipboard.writeText(feed.url);
       setCopied(true);
       toast.success("已复制订阅地址");
-      setTimeout(() => setCopied(false), 1800);
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+      }, 1800);
     } catch {
       toast.error("复制失败，请手动选中复制");
     }
@@ -114,7 +136,6 @@ export function FeedDetailSheet({
       setRefreshing(false);
       mutate("/api/feeds");
       mutate("/api/channels");
-      mutate("/api/stats");
     }
   }
 
@@ -128,10 +149,11 @@ export function FeedDetailSheet({
                 <StatusDot
                   status={feed.status}
                   disabled={!feed.enabled}
+                  decorative
                   className="mt-1.5"
                 />
                 <div className="min-w-0 flex-1 space-y-2">
-                  <SheetTitle className="break-words text-base font-semibold leading-snug">
+                  <SheetTitle className="break-words text-base font-semibold leading-snug text-balance">
                     {feed.title}
                   </SheetTitle>
                   <SheetDescription asChild>
@@ -151,7 +173,16 @@ export function FeedDetailSheet({
                       )}
                       <span className="inline-flex items-center gap-1 tabular-nums text-muted-foreground">
                         <Clock className="size-3" aria-hidden="true" />
-                        {relativeTime(feed.lastFetchedAt)}
+                        {feed.lastFetchedAt
+                          ? (
+                            <time
+                              dateTime={feed.lastFetchedAt}
+                              title={formatDateTime(feed.lastFetchedAt)}
+                            >
+                              {relativeTime(feed.lastFetchedAt)}
+                            </time>
+                          )
+                          : "从未"}
                       </span>
                     </div>
                   </SheetDescription>
@@ -250,7 +281,7 @@ export function FeedDetailSheet({
                             />
                             <span className="truncate">{c.name}</span>
                             {!c.enabled && (
-                              <span className="text-[11px] text-muted-foreground">
+                              <span className="text-[0.6875rem] text-muted-foreground">
                                 已停用
                               </span>
                             )}
@@ -273,7 +304,7 @@ export function FeedDetailSheet({
                       <dd className="flex items-center gap-1.5 font-medium tabular-nums text-foreground">
                         <span>每 {feed.intervalMinutes} 分钟</span>
                         {feed.customInterval && (
-                          <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                          <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[0.625rem] font-medium text-primary">
                             自定义
                           </span>
                         )}
@@ -383,13 +414,17 @@ export function FeedDetailSheet({
                                   </span>
                                 )}
                               {item.publishedAt && (
-                                <span className="shrink-0 pt-0.5 text-[11px] tabular-nums text-muted-foreground">
+                                <time
+                                  dateTime={item.publishedAt}
+                                  title={formatDateTime(item.publishedAt)}
+                                  className="shrink-0 pt-0.5 text-[0.6875rem] tabular-nums text-muted-foreground"
+                                >
                                   {relativeTime(item.publishedAt)}
-                                </span>
+                                </time>
                               )}
                             </div>
                             {summary && (
-                              <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                              <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground text-pretty">
                                 {summary}
                               </p>
                             )}

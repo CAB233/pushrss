@@ -23,6 +23,8 @@ import {
 } from "../../lib/client.ts";
 import type { OpmlImportResult } from "../../lib/types.ts";
 
+const MAX_OPML_FILE_BYTES = 2 * 1024 * 1024;
+
 interface OpmlDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -52,6 +54,11 @@ function OpmlForm({ onClose }: { onClose: () => void }) {
     if (!file) return;
     setError(null);
     setResult(null);
+    if (file.size > MAX_OPML_FILE_BYTES) {
+      setError("OPML 文件不能超过 2 MB。");
+      e.target.value = "";
+      return;
+    }
     try {
       const content = await file.text();
       setXml(content);
@@ -81,7 +88,6 @@ function OpmlForm({ onClose }: { onClose: () => void }) {
       setResult(res);
       boostPolling();
       await mutate("/api/feeds");
-      mutate("/api/stats");
       if (res.imported > 0) {
         toast.success(`已导入 ${res.imported} 个订阅源`);
       } else if (res.failed.length > 0) {
@@ -134,7 +140,7 @@ function OpmlForm({ onClose }: { onClose: () => void }) {
             setResult(null);
           }}
           placeholder="选择文件，或在此粘贴 OPML XML 内容"
-          className="bg-background font-mono text-xs leading-relaxed"
+          className="bg-background font-mono text-base leading-relaxed md:text-xs"
         />
       </div>
 

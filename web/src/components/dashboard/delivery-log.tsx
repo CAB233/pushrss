@@ -25,6 +25,7 @@ import {
   api,
   boostPolling,
   CHANNEL_META,
+  formatDateTime,
   relativeTime,
   useChannels,
   useLogs,
@@ -102,7 +103,10 @@ export function DeliveryLogPanel() {
         推送记录
       </h2>
 
-      <div className="flex flex-wrap items-center gap-2">
+      <search
+        aria-label="筛选推送记录"
+        className="flex flex-wrap items-center gap-2"
+      >
         <div
           role="group"
           aria-label="按推送结果筛选"
@@ -136,7 +140,7 @@ export function DeliveryLogPanel() {
             {failedCount > 0 && (
               <span
                 className={cn(
-                  "rounded-full px-1.5 py-0.5 text-[11px] leading-none font-medium tabular-nums",
+                  "rounded-full px-1.5 py-0.5 text-[0.6875rem] leading-none font-medium tabular-nums",
                   statusFilter === "failed"
                     ? "bg-white/20 text-white"
                     : "bg-destructive/12 text-destructive",
@@ -196,7 +200,7 @@ export function DeliveryLogPanel() {
             </Button>
           )}
         </div>
-      </div>
+      </search>
 
       <div className="overflow-hidden rounded-xl border border-border/80 bg-card shadow-xs">
         {error
@@ -320,7 +324,7 @@ export function DeliveryLogPanel() {
                           )}
                         <time
                           dateTime={log.at}
-                          title={new Date(log.at).toLocaleString("zh-CN")}
+                          title={formatDateTime(log.at)}
                           className="shrink-0 pt-0.5 text-xs tabular-nums text-muted-foreground"
                         >
                           {relativeTime(log.at)}
@@ -359,6 +363,7 @@ export function DeliveryLogPanel() {
                             size="xs"
                             disabled={retrying}
                             onClick={() => retry(log.id)}
+                            aria-label={`重试推送 ${log.itemTitle}`}
                             className="shrink-0"
                           >
                             {retrying

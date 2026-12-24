@@ -46,7 +46,9 @@ void i18n.init({
 });
 function updateDocumentLanguage() {
   if (typeof document !== "undefined") {
-    document.documentElement.lang = i18n.resolvedLanguage ?? "en";
+    // UI copy is Simplified Chinese; keep lang="zh-CN" so assistive tech
+    // does not pronounce Chinese text with an English voice.
+    document.documentElement.lang = "zh-CN";
   }
 }
 i18n.on("languageChanged", updateDocumentLanguage);

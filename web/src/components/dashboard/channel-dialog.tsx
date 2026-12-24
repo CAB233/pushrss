@@ -11,7 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui/dialog.tsx";
-import { Field, FieldGroup, FieldLabel, FieldTitle } from "../ui/field.tsx";
+import { Field, FieldGroup, FieldLabel } from "../ui/field.tsx";
 import { Input } from "../ui/input.tsx";
 import {
   Select,
@@ -41,7 +41,7 @@ export function ChannelDialog(
 ) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+      <DialogContent className="sm:max-w-md">
         {open && (
           <ChannelForm
             key={channel?.id ?? "new"}
@@ -146,30 +146,39 @@ function ChannelForm(
       </DialogHeader>
 
       <FieldGroup className="gap-4">
-        <Field className="gap-2">
-          <FieldTitle id="channel-type-label">渠道类型</FieldTitle>
-          <div
-            role="radiogroup"
-            aria-labelledby="channel-type-label"
-            className="grid grid-cols-2 gap-2.5"
+        <fieldset
+          role="radiogroup"
+          aria-labelledby="channel-type-label"
+          className="flex flex-col gap-2"
+        >
+          <legend
+            id="channel-type-label"
+            className="mb-1.5 text-sm font-medium leading-snug"
           >
+            渠道类型
+          </legend>
+          <div className="grid grid-cols-2 gap-2.5">
             {TYPE_ITEMS.map((item) => {
               const Icon = CHANNEL_META[item.value].icon;
               const selected = type === item.value;
               return (
-                <button
+                <label
                   key={item.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  onClick={() => selectType(item.value)}
                   className={cn(
-                    "flex min-h-[42px] cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                    "relative flex min-h-[2.625rem] cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-colors has-focus-visible:border-ring has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50",
                     selected
                       ? "border-primary bg-primary/[0.08] text-foreground shadow-xs dark:bg-primary/15"
                       : "border-border bg-card text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                   )}
                 >
+                  <input
+                    type="radio"
+                    name="channel-type"
+                    value={item.value}
+                    checked={selected}
+                    onChange={() => selectType(item.value)}
+                    className="peer absolute inset-0 m-0 cursor-pointer opacity-0"
+                  />
                   <Icon
                     className={cn(
                       "size-4 shrink-0",
@@ -178,11 +187,11 @@ function ChannelForm(
                     aria-hidden="true"
                   />
                   <span className="truncate">{item.label}</span>
-                </button>
+                </label>
               );
             })}
           </div>
-        </Field>
+        </fieldset>
 
         <Field className="gap-2">
           <FieldLabel htmlFor="channel-name">名称</FieldLabel>
@@ -204,13 +213,14 @@ function ChannelForm(
               id="channel-token"
               type="password"
               required={!preserving}
-              autoComplete="off"
+              autoComplete="new-password"
+              spellCheck={false}
               value={token}
               onChange={(e) => setToken(e.target.value)}
               placeholder={preserving
                 ? "留空保留当前 Bot Token"
                 : "123456789:AA…"}
-              className="font-mono text-sm"
+              className="font-mono"
             />
           </Field>
         )}
@@ -220,14 +230,15 @@ function ChannelForm(
           <Input
             id="channel-target"
             required={!preserving}
-            autoComplete="off"
+            autoComplete={type === "serverchan" ? "new-password" : "off"}
+            spellCheck={false}
             type={type === "serverchan" ? "password" : "text"}
             value={target}
             onChange={(e) => setTarget(e.target.value)}
             placeholder={preserving
               ? `留空保留当前${meta.targetLabel}`
               : meta.placeholder}
-            className="font-mono text-sm"
+            className="font-mono"
           />
         </Field>
 
@@ -239,13 +250,15 @@ function ChannelForm(
               </FieldLabel>
               <Input
                 id="channel-thread-id"
-                type="number"
-                min={1}
-                step={1}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]+"
+                autoComplete="off"
+                spellCheck={false}
                 value={threadId}
                 onChange={(e) => setThreadId(e.target.value)}
                 placeholder="超级群组话题 ID，留空则不指定"
-                className="bg-card font-mono text-sm"
+                className="bg-card font-mono"
               />
             </Field>
 

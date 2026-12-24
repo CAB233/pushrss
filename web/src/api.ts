@@ -34,7 +34,7 @@ export function createApi(
       });
     } catch (error) {
       if (signal?.aborted) throw error;
-      throw new Error(i18n.t("error.network"));
+      throw new Error(i18n.t("error.network"), { cause: error });
     }
     if (response.status === 401) unauthorized();
     if (!response.ok) {
@@ -58,8 +58,8 @@ export async function createSession(
       credentials: "same-origin",
       headers: { Authorization: passwordAuthorization(password) },
     });
-  } catch {
-    throw new Error(i18n.t("error.network"));
+  } catch (error) {
+    throw new Error(i18n.t("error.network"), { cause: error });
   }
   if (!response.ok) {
     const data = await response.json().catch(() => null);

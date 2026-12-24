@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Download,
   Loader2,
@@ -30,7 +30,7 @@ import {
   SelectValue,
 } from "../ui/select.tsx";
 import { Skeleton } from "../ui/skeleton.tsx";
-import { api, boostPolling, useFeeds } from "../../lib/client.ts";
+import { api, boostPolling, useChannels, useFeeds } from "../../lib/client.ts";
 import type { Feed, FeedStatusFilter, RefreshResult } from "../../lib/types.ts";
 import { cn } from "../../lib/utils.ts";
 import { EmptyState } from "./empty-state.tsx";
@@ -81,6 +81,7 @@ export function FeedsPanel({
   onStatusFilterChange,
 }: FeedsPanelProps = {}) {
   const { data: feeds, isLoading, error } = useFeeds();
+  const { data: channels = [] } = useChannels();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string | null>(null);
   const [localStatus, setLocalStatus] = useState<FeedStatusFilter>("all");
@@ -90,9 +91,39 @@ export function FeedsPanel({
   const [exporting, setExporting] = useState(false);
   const [editing, setEditing] = useState<Feed | null>(null);
   const [selectedFeedId, setSelectedFeedId] = useState<string | null>(null);
+  const pillStripRef = useRef<HTMLDivElement>(null);
+  const [pillScrollHints, setPillScrollHints] = useState({
+    left: false,
+    right: false,
+  });
 
   const activeStatus = statusFilter ?? localStatus;
   const setStatus = onStatusFilterChange ?? setLocalStatus;
+
+  const channelsById = useMemo(
+    () => new Map(channels.map((channel) => [channel.id, channel])),
+    [channels],
+  );
+
+  useEffect(() => {
+    const el = pillStripRef.current;
+    if (!el) return;
+    const updateHints = () => {
+      const left = el.scrollLeft > 2;
+      const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+      setPillScrollHints((prev) =>
+        prev.left === left && prev.right === right ? prev : { left, right }
+      );
+    };
+    updateHints();
+    el.addEventListener("scroll", updateHints, { passive: true });
+    const observer = new ResizeObserver(updateHints);
+    observer.observe(el);
+    return () => {
+      el.removeEventListener("scroll", updateHints);
+      observer.disconnect();
+    };
+  }, [feeds?.length]);
 
   const categories = useMemo(
     () =>
@@ -173,7 +204,6 @@ export function FeedsPanel({
       setRefreshingAll(false);
       mutate("/api/feeds");
       mutate("/api/channels");
-      mutate("/api/stats");
     }
   }
 
@@ -202,7 +232,7 @@ export function FeedsPanel({
       document.body.appendChild(link);
       link.click();
       link.remove();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
       toast.success("已导出 OPML 文件");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "导出失败");
@@ -220,168 +250,185 @@ export function FeedsPanel({
       </h2>
 
       {/* 极简工具栏：搜索 + 唯一主按钮「添加」 + 更多操作菜单 */}
-      <div className="flex items-center gap-2">
-        <div className="relative min-w-0 flex-1">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索名称或地址"
-            aria-label="搜索订阅源"
-            className="h-9 rounded-lg border-border/80 bg-card pl-9 pr-8 shadow-xs"
-          />
-          {query && (
-            <button
-              type="button"
-              onClick={() => setQuery("")}
-              aria-label="清空搜索"
-              className="absolute right-2 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            >
-              <X className="size-3.5" aria-hidden="true" />
-            </button>
-          )}
+      <search aria-label="筛选订阅源" className="flex flex-col gap-3.5">
+        <div className="flex items-center gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              type="search"
+              enterKeyHint="search"
+              autoCorrect="off"
+              spellCheck={false}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="搜索名称或地址"
+              aria-label="搜索订阅源"
+              className="h-9 rounded-lg border-border/80 bg-card pl-9 pr-9 shadow-xs [&::-webkit-search-cancel-button]:hidden"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery("")}
+                aria-label="清空搜索"
+                className="absolute right-1.5 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <Button
+            onClick={openCreate}
+            className="h-9 shrink-0 rounded-lg px-3.5 shadow-xs"
+          >
+            <Plus className="size-4" aria-hidden="true" />
+            <span>添加</span>
+          </Button>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="outline"
+                size="icon"
+                aria-label="更多操作"
+                title="更多操作"
+                className="size-9 shrink-0 rounded-lg border-border/80 bg-card shadow-xs"
+              >
+                {busyMenuAction
+                  ? <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                  : <MoreHorizontal className="size-4" aria-hidden="true" />}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuItem
+                onSelect={refreshAll}
+                disabled={refreshingAll || !(feeds && feeds.length > 0)}
+              >
+                <RefreshCw
+                  className={cn(refreshingAll && "animate-spin")}
+                  aria-hidden="true"
+                />
+                {refreshingAll ? "正在抓取全部…" : "立即抓取全部"}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setOpmlOpen(true)}>
+                <Upload aria-hidden="true" />
+                导入 OPML
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={exportOpml} disabled={exporting}>
+                {exporting
+                  ? <Loader2 className="animate-spin" aria-hidden="true" />
+                  : <Download aria-hidden="true" />}
+                {exporting ? "正在导出…" : "导出 OPML"}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
 
-        <Button
-          onClick={openCreate}
-          className="h-9 shrink-0 rounded-lg px-3.5 shadow-xs"
-        >
-          <Plus className="size-4" aria-hidden="true" />
-          <span>添加</span>
-        </Button>
+        {/* 轻量横向可滚动状态胶囊条 + 紧凑分类筛选 */}
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="relative min-w-0 flex-1">
+            <div
+              ref={pillStripRef}
+              role="group"
+              aria-label="按状态筛选"
+              className="flex items-center gap-1.5 overflow-x-auto overscroll-x-contain px-0.5 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
+              {STATUS_FILTERS.map((item) => {
+                const count = statusCounts[item.value];
+                const active = activeStatus === item.value;
+                const isErrorPill = item.value === "error";
+                const hasErrors = isErrorPill && count > 0;
 
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label="更多操作"
-              title="更多操作"
-              className="size-9 shrink-0 rounded-lg border-border/80 bg-card shadow-xs"
-            >
-              {busyMenuAction
-                ? <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                : <MoreHorizontal className="size-4" aria-hidden="true" />}
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-44">
-            <DropdownMenuItem
-              onSelect={refreshAll}
-              disabled={refreshingAll || !(feeds && feeds.length > 0)}
-            >
-              <RefreshCw
-                className={cn(refreshingAll && "animate-spin")}
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setStatus(item.value)}
+                    className={cn(
+                      "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      active
+                        ? isErrorPill
+                          ? "bg-destructive text-white shadow-xs"
+                          : "bg-primary text-primary-foreground shadow-xs"
+                        : hasErrors
+                        ? "bg-destructive/8 text-destructive ring-1 ring-destructive/20 hover:bg-destructive/14"
+                        : "bg-card/80 text-muted-foreground ring-1 ring-border/75 hover:bg-card hover:text-foreground",
+                    )}
+                  >
+                    {hasErrors && !active && (
+                      <span
+                        className="size-1.5 rounded-full bg-destructive"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>{item.label}</span>
+                    <span
+                      className={cn(
+                        "tabular-nums",
+                        active
+                          ? "opacity-90"
+                          : hasErrors
+                          ? "text-destructive"
+                          : "text-muted-foreground",
+                      )}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {pillScrollHints.left && (
+              <span
                 aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0 w-5 bg-gradient-to-r from-background to-transparent"
               />
-              {refreshingAll ? "正在抓取全部…" : "立即抓取全部"}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => setOpmlOpen(true)}>
-              <Upload aria-hidden="true" />
-              导入 OPML
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={exportOpml} disabled={exporting}>
-              {exporting
-                ? <Loader2 className="animate-spin" aria-hidden="true" />
-                : <Download aria-hidden="true" />}
-              {exporting ? "正在导出…" : "导出 OPML"}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
+            )}
+            {pillScrollHints.right && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 right-0 w-5 bg-gradient-to-l from-background to-transparent"
+              />
+            )}
+          </div>
 
-      {/* 轻量横向可滚动状态胶囊条 + 紧凑分类筛选 */}
-      <div className="flex min-w-0 items-center gap-2">
-        <div
-          role="group"
-          aria-label="按状态筛选"
-          className={cn(
-            "flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
-            categories.length > 0 &&
-              "pr-4 [mask-image:linear-gradient(to_right,black_calc(100%-16px),transparent)] sm:pr-0 sm:[mask-image:none]",
-          )}
-        >
-          {STATUS_FILTERS.map((item) => {
-            const count = statusCounts[item.value];
-            const active = activeStatus === item.value;
-            const isErrorPill = item.value === "error";
-            const hasErrors = isErrorPill && count > 0;
-
-            return (
-              <button
-                key={item.value}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setStatus(item.value)}
+          {categories.length > 0 && (
+            <Select
+              value={activeCategory === null
+                ? ALL_CATEGORY
+                : encodeCategory(activeCategory)}
+              onValueChange={(value) => setCategory(decodeCategory(value))}
+            >
+              <SelectTrigger
+                aria-label="按分类筛选"
                 className={cn(
-                  "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  active
-                    ? isErrorPill
-                      ? "bg-destructive text-white shadow-xs"
-                      : "bg-primary text-primary-foreground shadow-xs"
-                    : hasErrors
-                    ? "bg-destructive/8 text-destructive ring-1 ring-destructive/20 hover:bg-destructive/14"
-                    : "bg-card/80 text-muted-foreground ring-1 ring-border/75 hover:bg-card hover:text-foreground",
+                  "h-8 w-auto max-w-[8.5rem] shrink-0 rounded-full px-3 py-1 text-xs shadow-xs sm:max-w-[11rem] [&>span]:truncate [&_svg]:size-3.5",
+                  activeCategory !== null
+                    ? "border-primary/40 bg-primary/10 font-medium text-primary dark:bg-primary/15"
+                    : "border-border/80 bg-card",
                 )}
               >
-                {hasErrors && !active && (
-                  <span
-                    className="size-1.5 rounded-full bg-destructive"
-                    aria-hidden="true"
-                  />
-                )}
-                <span>{item.label}</span>
-                <span
-                  className={cn(
-                    "tabular-nums",
-                    active
-                      ? "opacity-80"
-                      : hasErrors
-                      ? "text-destructive/85"
-                      : "text-muted-foreground/75",
-                  )}
-                >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                <SelectGroup>
+                  <SelectItem value={ALL_CATEGORY}>全部分类</SelectItem>
+                  {categories.map((c) => (
+                    <SelectItem key={c} value={encodeCategory(c)}>
+                      {c}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          )}
         </div>
-
-        {categories.length > 0 && (
-          <Select
-            value={activeCategory === null
-              ? ALL_CATEGORY
-              : encodeCategory(activeCategory)}
-            onValueChange={(value) => setCategory(decodeCategory(value))}
-          >
-            <SelectTrigger
-              aria-label="按分类筛选"
-              className={cn(
-                "h-8 w-auto max-w-[8.5rem] shrink-0 rounded-full px-3 py-1 text-xs shadow-xs sm:max-w-[11rem] [&>span]:truncate [&_svg]:size-3.5",
-                activeCategory !== null
-                  ? "border-primary/40 bg-primary/10 font-medium text-primary dark:bg-primary/15"
-                  : "border-border/80 bg-card",
-              )}
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="end">
-              <SelectGroup>
-                <SelectItem value={ALL_CATEGORY}>全部分类</SelectItem>
-                {categories.map((c) => (
-                  <SelectItem key={c} value={encodeCategory(c)}>
-                    {c}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        )}
-      </div>
+      </search>
 
       {/* 极简订阅源列表卡片 */}
       <div className="overflow-hidden rounded-xl border border-border/80 bg-card shadow-xs">
@@ -459,6 +506,7 @@ export function FeedsPanel({
                 <FeedRow
                   key={feed.id}
                   feed={feed}
+                  channelsById={channelsById}
                   onSelect={() => setSelectedFeedId(feed.id)}
                   onEdit={() => openEdit(feed)}
                 />

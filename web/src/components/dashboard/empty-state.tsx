@@ -29,10 +29,10 @@ export function EmptyState({
             {icon}
           </EmptyMedia>
         )}
-        <EmptyTitle className="text-[15px] font-medium text-foreground">
+        <EmptyTitle className="text-base font-medium text-foreground text-balance">
           {title}
         </EmptyTitle>
-        <EmptyDescription className="text-sm text-muted-foreground">
+        <EmptyDescription className="text-sm text-muted-foreground text-pretty">
           {description}
         </EmptyDescription>
       </EmptyHeader>

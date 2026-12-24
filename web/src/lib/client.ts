@@ -3,19 +3,20 @@ import useSWR from "swr";
 import { Bell, type LucideIcon, Send } from "lucide-react";
 import type { Channel, ChannelType, DeliveryLog, Feed } from "./types.ts";
 
+const API_TIMEOUT_MS = 30_000;
+
 export async function api<T = unknown>(
   url: string,
-  init?: { method?: string; body?: unknown },
+  init?: { method?: string; body?: unknown; signal?: AbortSignal },
 ): Promise<T> {
-  if (url === "/api/stats") {
-    const start = new Date();
-    start.setHours(0, 0, 0, 0);
-    const end = new Date(start);
-    end.setDate(end.getDate() + 1);
-    url += `?start=${start.getTime()}&end=${end.getTime()}`;
-  }
+  const timeoutSignal = AbortSignal.timeout(API_TIMEOUT_MS);
+  const signal = init?.signal
+    ? AbortSignal.any([init.signal, timeoutSignal])
+    : timeoutSignal;
   const res = await fetch(url, {
     method: init?.method ?? "GET",
+    credentials: "same-origin",
+    signal,
     headers: init?.body ? { "Content-Type": "application/json" } : undefined,
     body: init?.body ? JSON.stringify(init.body) : undefined,
   });
@@ -106,14 +107,6 @@ export function useLogs() {
   });
 }
 
-export function useStats() {
-  const fast = usePollingBoosted();
-  return useSWR<{ sentToday: number }>("/api/stats", fetcher, {
-    refreshInterval: fast ? BOOST_INTERVAL_MS : 30_000,
-    refreshWhenHidden: false,
-  });
-}
-
 export interface ChannelMeta {
   label: string;
   icon: LucideIcon;
@@ -136,17 +129,45 @@ export const CHANNEL_META: Record<ChannelType, ChannelMeta> = {
   },
 };
 
+const relativeTimeFormatter = new Intl.RelativeTimeFormat("zh-CN", {
+  numeric: "auto",
+});
+const dateFormatter = new Intl.DateTimeFormat("zh-CN");
+const dateTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
+  dateStyle: "medium",
+  timeStyle: "medium",
+});
+
+export function formatDateTime(iso: string | null): string | undefined {
+  if (!iso) return undefined;
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return undefined;
+  return dateTimeFormatter.format(new Date(ts));
+}
+
 export function relativeTime(iso: string | null): string {
   if (!iso) return "从未";
-  const diff = Date.now() - new Date(iso).getTime();
-  const minutes = Math.floor(diff / 60_000);
-  if (minutes < 1) return "刚刚";
-  if (minutes < 60) return `${minutes} 分钟前`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} 小时前`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days} 天前`;
-  return new Date(iso).toLocaleDateString("zh-CN");
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return "未知";
+  const diffSeconds = Math.round((ts - Date.now()) / 1_000);
+  const absSeconds = Math.abs(diffSeconds);
+  if (absSeconds < 60) return "刚刚";
+  if (absSeconds < 3_600) {
+    return relativeTimeFormatter.format(Math.trunc(diffSeconds / 60), "minute");
+  }
+  if (absSeconds < 86_400) {
+    return relativeTimeFormatter.format(
+      Math.trunc(diffSeconds / 3_600),
+      "hour",
+    );
+  }
+  if (absSeconds < 30 * 86_400) {
+    return relativeTimeFormatter.format(
+      Math.trunc(diffSeconds / 86_400),
+      "day",
+    );
+  }
+  return dateFormatter.format(new Date(ts));
 }
 
 export function parseKeywords(input: string): string[] {

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ChevronRight,
   Link2,
@@ -35,6 +35,7 @@ import {
   api,
   boostPolling,
   CHANNEL_META,
+  formatDateTime,
   relativeTime,
   useChannels,
   useFeeds,
@@ -47,15 +48,34 @@ import { EmptyState } from "./empty-state.tsx";
 
 export function ChannelsPanel() {
   const { data: channels, isLoading, error } = useChannels();
+  const { data: feeds = [] } = useFeeds();
   const [open, setOpen] = useState(false);
+
+  const feedCountByChannel = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const feed of feeds) {
+      for (const channelId of feed.channelIds) {
+        counts.set(channelId, (counts.get(channelId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [feeds]);
 
   return (
     <section aria-labelledby="channels-heading" className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-4">
-        <h2 id="channels-heading" className="text-sm text-muted-foreground">
-          点击渠道管理绑定的订阅源，新文章将按绑定关系自动推送。
-        </h2>
-        <Button onClick={() => setOpen(true)}>
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <h2
+            id="channels-heading"
+            className="text-base font-semibold tracking-tight text-foreground text-balance"
+          >
+            推送渠道
+          </h2>
+          <p className="text-sm text-muted-foreground text-pretty">
+            点击渠道管理绑定的订阅源，新文章将按绑定关系自动推送。
+          </p>
+        </div>
+        <Button onClick={() => setOpen(true)} className="shrink-0">
           <Plus aria-hidden="true" />
           添加渠道
         </Button>
@@ -125,7 +145,13 @@ export function ChannelsPanel() {
         )
         : (
           <ul className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-            {channels.map((c) => <ChannelCard key={c.id} channel={c} />)}
+            {channels.map((c) => (
+              <ChannelCard
+                key={c.id}
+                channel={c}
+                feedCount={feedCountByChannel.get(c.id) ?? 0}
+              />
+            ))}
           </ul>
         )}
 
@@ -134,8 +160,13 @@ export function ChannelsPanel() {
   );
 }
 
-function ChannelCard({ channel }: { channel: Channel }) {
-  const { data: feeds = [] } = useFeeds();
+function ChannelCard({
+  channel,
+  feedCount,
+}: {
+  channel: Channel;
+  feedCount: number;
+}) {
   const [testing, setTesting] = useState(false);
   const [bindingsOpen, setBindingsOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -143,8 +174,6 @@ function ChannelCard({ channel }: { channel: Channel }) {
   const [deleting, setDeleting] = useState(false);
   const meta = CHANNEL_META[channel.type];
   const Icon = meta.icon;
-  const feedCount = feeds.filter((f) => f.channelIds.includes(channel.id))
-    .length;
 
   async function toggle(enabled: boolean) {
     await mutate<Channel[]>(
@@ -177,7 +206,6 @@ function ChannelCard({ channel }: { channel: Channel }) {
     } finally {
       setTesting(false);
       mutate("/api/channels");
-      mutate("/api/stats");
       mutate("/api/logs");
     }
   }
@@ -200,16 +228,12 @@ function ChannelCard({ channel }: { channel: Channel }) {
   return (
     <li
       className={cn(
-        "group/card flex flex-col gap-3.5 rounded-xl border border-border/80 bg-card p-4 shadow-xs transition-colors hover:border-border",
+        "group/card relative flex flex-col gap-3.5 rounded-xl border border-border/80 bg-card p-4 shadow-xs transition-colors hover:border-border",
         !channel.enabled && "opacity-75",
       )}
     >
       <div className="flex items-start justify-between gap-2.5">
-        <button
-          type="button"
-          onClick={() => setBindingsOpen(true)}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
+        <div className="flex min-w-0 flex-1 items-center gap-3">
           <div
             className={cn(
               "flex size-10 shrink-0 items-center justify-center rounded-lg transition-colors",
@@ -218,30 +242,30 @@ function ChannelCard({ channel }: { channel: Channel }) {
                 : "bg-muted text-muted-foreground",
             )}
           >
-            <Icon className="size-[18px]" aria-hidden="true" />
+            <Icon className="size-[1.125rem]" aria-hidden="true" />
           </div>
           <div className="flex min-w-0 flex-col gap-0.5">
-            <span className="truncate text-sm font-medium text-foreground">
+            <h3 className="truncate text-sm font-medium text-foreground">
               {channel.name}
-            </span>
+            </h3>
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <span className="truncate">{meta.label}</span>
               {!channel.enabled && (
-                <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] leading-none">
+                <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[0.6875rem] leading-none">
                   已停用
                 </span>
               )}
               {testing && (
-                <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-primary">
+                <span className="inline-flex shrink-0 items-center gap-1 text-[0.6875rem] text-primary">
                   <Loader2 className="size-3 animate-spin" aria-hidden="true" />
                   测试中
                 </span>
               )}
             </div>
           </div>
-        </button>
+        </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 pt-0.5">
+        <div className="relative z-10 flex shrink-0 items-center gap-1.5 pt-0.5">
           <Switch
             checked={channel.enabled}
             onCheckedChange={toggle}
@@ -293,44 +317,51 @@ function ChannelCard({ channel }: { channel: Channel }) {
         </div>
       </div>
 
+      <p className="truncate rounded-lg bg-muted/65 px-2.5 py-1.5 font-mono text-xs text-muted-foreground">
+        {channel.targetPreview}
+      </p>
+
+      <dl className="grid grid-cols-3 gap-2">
+        <div className="flex flex-col gap-0.5">
+          <dt className="text-[0.6875rem] text-muted-foreground">绑定源</dt>
+          <dd className="text-sm font-medium tabular-nums text-foreground">
+            {feedCount}
+          </dd>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <dt className="text-[0.6875rem] text-muted-foreground">已推送</dt>
+          <dd className="text-sm font-medium tabular-nums text-foreground">
+            {channel.deliveredCount}
+          </dd>
+        </div>
+        <div className="flex flex-col gap-0.5">
+          <dt className="text-[0.6875rem] text-muted-foreground">最近推送</dt>
+          <dd className="truncate text-sm font-medium tabular-nums text-foreground">
+            {channel.lastDeliveryAt
+              ? (
+                <time
+                  dateTime={channel.lastDeliveryAt}
+                  title={formatDateTime(channel.lastDeliveryAt)}
+                >
+                  {relativeTime(channel.lastDeliveryAt)}
+                </time>
+              )
+              : "从未"}
+          </dd>
+        </div>
+      </dl>
+
       <button
         type="button"
         onClick={() => setBindingsOpen(true)}
         aria-label={`管理 ${channel.name} 的绑定源`}
-        className="group/bind flex flex-1 cursor-pointer flex-col gap-3.5 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="group/bind mt-auto flex w-full cursor-pointer items-center justify-between border-t border-border/60 pt-2.5 text-xs text-muted-foreground transition-colors outline-none after:absolute after:inset-0 after:rounded-xl group-hover/card:text-primary focus-visible:text-primary focus-visible:after:ring-2 focus-visible:after:ring-ring"
       >
-        <p className="truncate rounded-lg bg-muted/65 px-2.5 py-1.5 font-mono text-xs text-muted-foreground">
-          {channel.targetPreview}
-        </p>
-
-        <dl className="grid grid-cols-3 gap-2">
-          <div className="flex flex-col gap-0.5">
-            <dt className="text-[11px] text-muted-foreground">绑定源</dt>
-            <dd className="text-sm font-medium tabular-nums text-foreground">
-              {feedCount}
-            </dd>
-          </div>
-          <div className="flex flex-col gap-0.5">
-            <dt className="text-[11px] text-muted-foreground">已推送</dt>
-            <dd className="text-sm font-medium tabular-nums text-foreground">
-              {channel.deliveredCount}
-            </dd>
-          </div>
-          <div className="flex flex-col gap-0.5">
-            <dt className="text-[11px] text-muted-foreground">最近推送</dt>
-            <dd className="truncate text-sm font-medium tabular-nums text-foreground">
-              {relativeTime(channel.lastDeliveryAt)}
-            </dd>
-          </div>
-        </dl>
-
-        <div className="mt-auto flex items-center justify-between border-t border-border/60 pt-2.5 text-xs text-muted-foreground transition-colors group-hover/bind:text-primary">
-          <span>管理绑定源</span>
-          <ChevronRight
-            className="size-3.5 transition-transform group-hover/bind:translate-x-0.5"
-            aria-hidden="true"
-          />
-        </div>
+        <span>管理绑定源</span>
+        <ChevronRight
+          className="size-3.5 transition-transform group-hover/card:translate-x-0.5"
+          aria-hidden="true"
+        />
       </button>
 
       <ChannelBindingsSheet

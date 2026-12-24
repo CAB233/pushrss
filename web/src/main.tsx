@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Loader2, Rss } from "lucide-react";
+import { Eye, EyeOff, Loader2, Rss } from "lucide-react";
 import { mutate, SWRConfig } from "swr";
 import { Toaster } from "sonner";
 import { createApi, createSession } from "./api.ts";
@@ -11,7 +11,6 @@ import {
   CardContent,
   CardDescription,
   CardHeader,
-  CardTitle,
 } from "./components/ui/card.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { Label } from "./components/ui/label.tsx";
@@ -24,6 +23,7 @@ function App() {
     "checking" | "signed-in" | "signed-out"
   >("checking");
   const [pending, setPending] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
     const controller = new AbortController();
@@ -75,8 +75,15 @@ function App() {
             <Rss className="size-5" aria-hidden="true" />
           </div>
           <div className="flex flex-col gap-1.5">
-            <CardTitle className="text-xl tracking-tight">登录 PushRSS</CardTitle>
-            <CardDescription>管理订阅源、推送渠道与推送记录</CardDescription>
+            <h1
+              data-slot="card-title"
+              className="text-xl leading-none font-semibold tracking-tight text-balance"
+            >
+              登录 PushRSS
+            </h1>
+            <CardDescription className="text-pretty">
+              管理订阅源、推送渠道与推送记录
+            </CardDescription>
           </div>
         </CardHeader>
         <CardContent>
@@ -112,20 +119,47 @@ function App() {
                   }
                 }}
               >
+                <input
+                  type="text"
+                  name="username"
+                  value="admin"
+                  readOnly
+                  autoComplete="username"
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  className="sr-only"
+                />
                 <div className="flex flex-col gap-2">
                   <Label htmlFor="password">管理密码</Label>
-                  <Input
-                    id="password"
-                    name="password"
-                    type="password"
-                    autoComplete="current-password"
-                    required
-                    placeholder="请输入管理密码"
-                    className="h-10 bg-background/60"
-                  />
+                  <div className="relative">
+                    <Input
+                      id="password"
+                      name="password"
+                      type={showPassword ? "text" : "password"}
+                      autoComplete="current-password"
+                      enterKeyHint="done"
+                      required
+                      aria-invalid={error ? true : undefined}
+                      aria-describedby={error ? "login-error" : undefined}
+                      placeholder="请输入管理密码"
+                      className="h-10 bg-background/60 pr-10"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? "隐藏密码" : "显示密码"}
+                      aria-pressed={showPassword}
+                      className="absolute right-1.5 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      {showPassword
+                        ? <EyeOff className="size-4" aria-hidden="true" />
+                        : <Eye className="size-4" aria-hidden="true" />}
+                    </button>
+                  </div>
                 </div>
                 {error && (
                   <p
+                    id="login-error"
                     role="alert"
                     className="rounded-lg border border-destructive/20 bg-destructive/8 px-3 py-2 text-sm text-destructive"
                   >

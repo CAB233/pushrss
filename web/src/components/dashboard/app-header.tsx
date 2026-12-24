@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Bell,
   History,
@@ -53,14 +53,24 @@ function handleTabListKeyDown(
   event: React.KeyboardEvent<HTMLDivElement>,
   tab: DashboardTab,
   onTabChange: (next: DashboardTab) => void,
+  tabRefs: React.RefObject<Record<DashboardTab, HTMLButtonElement | null>>,
 ) {
-  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-  event.preventDefault();
+  let nextIndex: number | null = null;
   const current = DASHBOARD_TABS.findIndex((item) => item.id === tab);
-  const delta = event.key === "ArrowRight" ? 1 : -1;
-  const next =
-    DASHBOARD_TABS[(current + delta + DASHBOARD_TABS.length) % DASHBOARD_TABS.length];
+  if (event.key === "ArrowRight") {
+    nextIndex = (current + 1) % DASHBOARD_TABS.length;
+  } else if (event.key === "ArrowLeft") {
+    nextIndex = (current - 1 + DASHBOARD_TABS.length) % DASHBOARD_TABS.length;
+  } else if (event.key === "Home") {
+    nextIndex = 0;
+  } else if (event.key === "End") {
+    nextIndex = DASHBOARD_TABS.length - 1;
+  }
+  if (nextIndex === null) return;
+  event.preventDefault();
+  const next = DASHBOARD_TABS[nextIndex];
   onTabChange(next.id);
+  tabRefs.current[next.id]?.focus();
 }
 
 export function AppHeader({
@@ -72,8 +82,15 @@ export function AppHeader({
   failedLogCount,
   onShowErrors,
 }: AppHeaderProps) {
-  const { theme, setTheme } = useTheme();
+  const { theme, resolvedTheme, systemTheme, setTheme } = useTheme();
   const [signingOut, setSigningOut] = useState(false);
+  const tabRefs = useRef<Record<DashboardTab, HTMLButtonElement | null>>({
+    feeds: null,
+    channels: null,
+    logs: null,
+  });
+  const effectiveSystemTheme = theme === "system" ? resolvedTheme : systemTheme;
+  const systemThemeLabel = effectiveSystemTheme === "dark" ? "深色" : "浅色";
 
   async function signOut() {
     setSigningOut(true);
@@ -93,7 +110,7 @@ export function AppHeader({
   return (
     <header className="sticky top-0 z-30 h-14 border-b border-border/80 bg-card/85 backdrop-blur-md supports-[backdrop-filter]:bg-card/80">
       <div className="mx-auto flex h-full max-w-5xl items-center justify-between gap-3 px-4 md:px-6">
-        <h1 className="truncate text-[15px] font-semibold tracking-tight text-foreground md:sr-only">
+        <h1 className="truncate text-base font-semibold tracking-tight text-foreground md:sr-only">
           {currentTab.label}
         </h1>
 
@@ -101,7 +118,7 @@ export function AppHeader({
           <div
             role="tablist"
             aria-label="功能分区"
-            onKeyDown={(e) => handleTabListKeyDown(e, tab, onTabChange)}
+            onKeyDown={(e) => handleTabListKeyDown(e, tab, onTabChange, tabRefs)}
             className="inline-flex items-center gap-1"
           >
             {DASHBOARD_TABS.map((item) => {
@@ -118,9 +135,15 @@ export function AppHeader({
               return (
                 <button
                   key={item.id}
+                  ref={(el) => {
+                    tabRefs.current[item.id] = el;
+                  }}
+                  id={`tab-desktop-${item.id}`}
                   type="button"
                   role="tab"
+                  tabIndex={active ? 0 : -1}
                   aria-selected={active}
+                  aria-controls={`tabpanel-${item.id}`}
                   onClick={() => onTabChange(item.id)}
                   className={cn(
                     "inline-flex h-9 items-center gap-2 rounded-lg px-3.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -135,27 +158,37 @@ export function AppHeader({
                     <span
                       className={cn(
                         "text-xs tabular-nums",
-                        active ? "text-primary/80" : "text-muted-foreground/80",
+                        active ? "text-primary/85" : "text-muted-foreground",
                       )}
                     >
                       {count}
                     </span>
                   )}
                   {hasErrorDot && (
-                    <span
-                      aria-label={`${errorFeedCount} 个异常订阅源`}
-                      title={`${errorFeedCount} 个异常订阅源`}
-                      className="size-2 shrink-0 rounded-full bg-destructive"
-                    />
+                    <>
+                      <span
+                        aria-hidden="true"
+                        title={`${errorFeedCount} 个异常订阅源`}
+                        className="size-2 shrink-0 rounded-full bg-destructive"
+                      />
+                      <span className="sr-only">
+                        ，{errorFeedCount} 个异常订阅源
+                      </span>
+                    </>
                   )}
                   {hasFailed && (
                     <span
-                      aria-label={`${failedLogCount} 条失败记录`}
                       title={`${failedLogCount} 条失败记录`}
                       className="inline-flex items-center gap-1 text-xs font-medium tabular-nums text-destructive"
                     >
-                      <span className="size-2 shrink-0 rounded-full bg-destructive" />
-                      {failedLogCount}
+                      <span
+                        aria-hidden="true"
+                        className="size-2 shrink-0 rounded-full bg-destructive"
+                      />
+                      <span aria-hidden="true">{failedLogCount}</span>
+                      <span className="sr-only">
+                        ，{failedLogCount} 条失败记录
+                      </span>
                     </span>
                   )}
                 </button>
@@ -192,7 +225,7 @@ export function AppHeader({
                 <Settings className="size-4" aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
+            <DropdownMenuContent align="end" className="w-52">
               <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
                 外观主题
               </DropdownMenuLabel>
@@ -209,8 +242,10 @@ export function AppHeader({
                   深色
                 </DropdownMenuRadioItem>
                 <DropdownMenuRadioItem value="system">
-                  <Monitor className="mr-2 size-4" aria-hidden="true" />
-                  跟随系统
+                  <Monitor className="mr-2 size-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">
+                    跟随系统（当前{systemThemeLabel}）
+                  </span>
                 </DropdownMenuRadioItem>
               </DropdownMenuRadioGroup>
               <DropdownMenuSeparator />
@@ -243,6 +278,12 @@ export function MobileBottomNav({
   errorFeedCount,
   failedLogCount,
 }: MobileBottomNavProps) {
+  const tabRefs = useRef<Record<DashboardTab, HTMLButtonElement | null>>({
+    feeds: null,
+    channels: null,
+    logs: null,
+  });
+
   return (
     <nav
       aria-label="底部导航"
@@ -251,7 +292,7 @@ export function MobileBottomNav({
       <div
         role="tablist"
         aria-label="功能分区"
-        onKeyDown={(e) => handleTabListKeyDown(e, tab, onTabChange)}
+        onKeyDown={(e) => handleTabListKeyDown(e, tab, onTabChange, tabRefs)}
         className="mx-auto grid h-14 max-w-md grid-cols-3"
       >
         {DASHBOARD_TABS.map((item) => {
@@ -264,13 +305,19 @@ export function MobileBottomNav({
           return (
             <button
               key={item.id}
+              ref={(el) => {
+                tabRefs.current[item.id] = el;
+              }}
+              id={`tab-mobile-${item.id}`}
               type="button"
               role="tab"
+              tabIndex={active ? 0 : -1}
               aria-selected={active}
+              aria-controls={`tabpanel-${item.id}`}
               aria-label={item.label}
               onClick={() => onTabChange(item.id)}
               className={cn(
-                "flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                "flex flex-col items-center justify-center gap-0.5 text-[0.6875rem] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                 active ? "text-primary" : "text-muted-foreground",
               )}
             >

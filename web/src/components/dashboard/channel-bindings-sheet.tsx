@@ -218,7 +218,7 @@ export function ChannelBindingsSheet({
             <div className="flex min-w-0 flex-col gap-0.5">
               <div className="flex min-w-0 items-center gap-2">
                 <SheetTitle className="truncate">{channel.name}</SheetTitle>
-                <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+                <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[0.6875rem] font-normal text-muted-foreground">
                   {meta.label}
                 </span>
               </div>
@@ -231,7 +231,10 @@ export function ChannelBindingsSheet({
         </SheetHeader>
 
         {feeds.length > 0 && (
-          <div className="flex flex-col gap-2.5 border-b border-border/80 px-5 py-3">
+          <search
+            aria-label="筛选订阅源"
+            className="flex flex-col gap-2.5 border-b border-border/80 px-5 py-3"
+          >
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <div className="relative min-w-0 flex-1">
                 <Search
@@ -239,18 +242,22 @@ export function ChannelBindingsSheet({
                   aria-hidden="true"
                 />
                 <Input
+                  type="search"
+                  enterKeyHint="search"
+                  autoCorrect="off"
+                  spellCheck={false}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="搜索订阅源名称或地址"
                   aria-label="搜索订阅源"
-                  className="h-9 bg-background pl-8 pr-8 text-sm"
+                  className="h-9 bg-background pl-8 pr-9 [&::-webkit-search-cancel-button]:hidden"
                 />
                 {query && (
                   <button
                     type="button"
                     onClick={() => setQuery("")}
                     aria-label="清除搜索"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground transition-colors hover:text-foreground"
+                    className="absolute right-1.5 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <X className="size-3.5" aria-hidden="true" />
                   </button>
@@ -326,7 +333,7 @@ export function ChannelBindingsSheet({
                 </Button>
               </div>
             </div>
-          </div>
+          </search>
         )}
 
         <SheetBody className="px-3 py-2.5 sm:px-4">
@@ -424,7 +431,7 @@ export function ChannelBindingsSheet({
                             >
                               {feed.title}
                             </span>
-                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                            <div className="flex flex-wrap items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
                               {feed.category && (
                                 <span className="max-w-36 truncate rounded bg-muted px-1.5 py-0.5">
                                   {feed.category}

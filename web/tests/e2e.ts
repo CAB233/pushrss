@@ -216,17 +216,38 @@ try {
 
   // 2. 设置菜单内切换主题（深色 / 跟随系统 / 浅色）
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("menuitemradio", { name: "深色" }).click();
+  await page.getByRole("menuitemradio", { name: "深色", exact: true }).click();
   await expect.poll(() =>
     page.evaluate(() => document.documentElement.classList.contains("dark"))
   ).toBe(true);
+  await expect.poll(() =>
+    page.evaluate(() =>
+      document.querySelector('meta[name="color-scheme"]')?.getAttribute(
+        "content",
+      )
+    )
+  ).toBe("dark");
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("menuitemradio", { name: "跟随系统" }).click();
+  await page.getByRole("menuitemradio", { name: /跟随系统（当前/ }).click();
+  await expect.poll(() =>
+    page.evaluate(() =>
+      document.querySelector('meta[name="color-scheme"]')?.getAttribute(
+        "content",
+      )
+    )
+  ).toBe("light dark");
   await page.getByRole("button", { name: "设置", exact: true }).click();
-  await page.getByRole("menuitemradio", { name: "浅色" }).click();
+  await page.getByRole("menuitemradio", { name: "浅色", exact: true }).click();
   await expect.poll(() =>
     page.evaluate(() => document.documentElement.classList.contains("dark"))
   ).toBe(false);
+  await expect.poll(() =>
+    page.evaluate(() =>
+      document.querySelector('meta[name="color-scheme"]')?.getAttribute(
+        "content",
+      )
+    )
+  ).toBe("light");
 
   await page.reload();
   await expect(desktopNav.getByRole("tab")).toHaveCount(3);
@@ -353,11 +374,13 @@ try {
 
   await page.getByRole("combobox", { name: "按推送渠道筛选" }).click();
   await page.getByRole("option", { name: "Telegram测试" }).click();
-  await expect(page.getByRole("button", { name: "重试", exact: true }))
-    .toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "重试推送 Deno 新文章", exact: true }),
+  ).toBeVisible();
 
   await setConfig({ failTelegram: false });
-  await page.getByRole("button", { name: "重试", exact: true }).click();
+  await page.getByRole("button", { name: "重试推送 Deno 新文章", exact: true })
+    .click();
   await expect.poll(async () => (await getState()).pendingJobs).toBe(1);
   await drainJobs();
   await expect.poll(async () => (await getState()).sent).toBe(3);

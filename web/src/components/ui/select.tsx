@@ -20,7 +20,7 @@ export function SelectTrigger(
     >
       {children}
       <Primitive.Icon>
-        <ChevronDown />
+        <ChevronDown aria-hidden="true" />
       </Primitive.Icon>
     </Primitive.Trigger>
   );
@@ -41,13 +41,13 @@ export function SelectContent(
         {...props}
       >
         <Primitive.ScrollUpButton className="flex justify-center py-1">
-          <ChevronUp className="size-4" />
+          <ChevronUp className="size-4" aria-hidden="true" />
         </Primitive.ScrollUpButton>
         <Primitive.Viewport className="min-w-(--radix-select-trigger-width) p-1">
           {children}
         </Primitive.Viewport>
         <Primitive.ScrollDownButton className="flex justify-center py-1">
-          <ChevronDown className="size-4" />
+          <ChevronDown className="size-4" aria-hidden="true" />
         </Primitive.ScrollDownButton>
       </Primitive.Content>
     </Primitive.Portal>
@@ -68,7 +68,7 @@ export function SelectItem(
     >
       <span className="absolute right-2 flex size-3.5 items-center justify-center text-primary">
         <Primitive.ItemIndicator>
-          <Check className="size-4" />
+          <Check className="size-4" aria-hidden="true" />
         </Primitive.ItemIndicator>
       </span>
       <Primitive.ItemText>

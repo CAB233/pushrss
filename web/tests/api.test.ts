@@ -80,4 +80,23 @@ test("管理客户端认证、错误、无内容响应及安全链接", async ()
     assert.equal(safeLink(value), undefined);
   }
   assert.equal(safeLink("https://example.com"), "https://example.com/");
+
+  const networkBoom = new TypeError("socket hang up");
+  const failingFetch = (() => Promise.reject(networkBoom)) as typeof fetch;
+  await assert.rejects(
+    () => createApi("test", () => {}, failingFetch)("/status"),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(error.cause, networkBoom);
+      return true;
+    },
+  );
+  await assert.rejects(
+    () => createSession("test", failingFetch),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(error.cause, networkBoom);
+      return true;
+    },
+  );
 });
