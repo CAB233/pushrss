@@ -360,9 +360,10 @@ func TestAPIRelayFullLifecycle(t *testing.T) {
 		b.WriteString(`<rss version="2.0"><channel><title>样例源</title><link>https://relay.example/</link>`)
 		for i := range n {
 			title := fmt.Sprintf("Deno %d", i)
-			if i == 2 {
+			switch i {
+			case 2:
 				title = "other 2"
-			} else if i == 3 {
+			case 3:
 				title = "Deno 广告 3"
 			}
 			pub := time.UnixMilli(1700000000000 + int64(i)*1000).UTC().Format(http.TimeFormat)

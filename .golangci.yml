@@ -16,6 +16,11 @@ linters:
   settings:
     misspell:
       locale: US
+    staticcheck:
+      checks:
+        - all
+        # PushRSS error strings are user-facing Chinese messages that may begin with proper nouns (e.g., "Feed").
+        - -ST1005
   exclusions:
     generated: lax
     presets:

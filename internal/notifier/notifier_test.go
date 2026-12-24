@@ -337,7 +337,9 @@ func TestTruncateUTF16SurrogateSafety(t *testing.T) {
 }
 
 func TestDefaultRegistryCachedAndDeliveryResultJSON(t *testing.T) {
-	if notifier.DefaultRegistry() != notifier.DefaultRegistry() {
+	first := notifier.DefaultRegistry()
+	second := notifier.DefaultRegistry()
+	if first != second {
 		t.Fatal("expected DefaultRegistry() to return cached singleton")
 	}
 	b, err := json.Marshal(notifier.DeliveryResult{OK: true})

@@ -64,7 +64,8 @@ func PublicURL(raw string) (string, error) {
 	if strings.Contains(normHost, ":") && !strings.HasPrefix(normHost, "[") {
 		normHost = "[" + normHost + "]"
 	}
-	if port != "" && !((scheme == "http" && port == "80") || (scheme == "https" && port == "443")) {
+	isDefaultPort := (scheme == "http" && port == "80") || (scheme == "https" && port == "443")
+	if port != "" && !isDefaultPort {
 		u.Host = normHost + ":" + port
 	} else {
 		u.Host = normHost
