@@ -25,7 +25,8 @@ FROM --platform=$BUILDPLATFORM docker.io/library/golang:${GO_VERSION}-alpine AS 
 WORKDIR /src
 
 COPY go.mod go.sum ./
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
 
 COPY cmd ./cmd
 COPY internal ./internal
@@ -34,11 +35,13 @@ COPY --from=web-builder /app/web/dist ./web/dist
 
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags="-s -w" -o /out/pushrss ./cmd/pushrss
 
 # Stage 3: Base filesystem artifacts from Alpine (CA certs, /data, /tmp)
-FROM docker.io/library/alpine:${ALPINE_VERSION} AS alpine
+FROM --platform=$BUILDPLATFORM docker.io/library/alpine:${ALPINE_VERSION} AS alpine
 
 RUN apk add --no-cache ca-certificates \
     && mkdir -p /data /tmp \

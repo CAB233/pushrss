@@ -3,7 +3,7 @@ NUB ?= nub
 BIN ?= bin/pushrss
 LDFLAGS ?= -s -w
 
-.PHONY: dev build-web build fmt-check test-go test-web test verify e2e migrate backup
+.PHONY: dev build-web build fmt-check fix-check test-go test-race test-web test verify e2e migrate backup
 
 dev:
 	@trap 'kill 0' INT TERM EXIT; \
@@ -26,9 +26,15 @@ fmt-check:
 		exit 1; \
 	fi
 
+fix-check:
+	CGO_ENABLED=0 $(GO) fix -diff ./...
+
 test-go:
-	$(GO) vet ./...
+	CGO_ENABLED=0 $(GO) vet ./...
 	CGO_ENABLED=0 $(GO) test ./...
+
+test-race:
+	CGO_ENABLED=1 $(GO) test -race ./...
 
 test-web:
 	$(NUB) --cwd web run typecheck
@@ -36,7 +42,7 @@ test-web:
 
 test: test-go test-web
 
-verify: fmt-check test-go test-web build
+verify: fmt-check fix-check test-go test-web build
 
 e2e: build-web
 	$(NUB) --cwd web run e2e

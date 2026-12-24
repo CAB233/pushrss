@@ -39,6 +39,14 @@ jobs:
           cache-dependency-path: web/nub.lock
       - run: nub --cwd web ci
       - run: make verify
+      - name: Go race tests
+        run: make test-race
+      - name: Go lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2
+      - name: Vulnerability scan
+        run: CGO_ENABLED=0 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
   docker:
     name: Docker Test
