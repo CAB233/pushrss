@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -115,7 +116,7 @@ func FetchPublicFeed(
 		},
 	}
 
-	for attempt := 0; attempt <= maxFeedRedirects; attempt++ {
+	for range maxFeedRedirects + 1 {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 		if err != nil {
 			return nil, "", err
@@ -166,14 +167,8 @@ func FetchPublicFeed(
 
 // PreviewFeed fetches and parses a public feed URL for previewing before creation.
 func PreviewFeed(ctx context.Context, rawURL string, opts FetchOptions) (*FeedPreview, error) {
-	timeout := opts.Timeout
-	if timeout == 0 {
-		timeout = DefaultPreviewTimeout
-	}
-	maxBytes := opts.MaxBytes
-	if maxBytes == 0 {
-		maxBytes = DefaultMaxFeedBytes
-	}
+	timeout := cmp.Or(opts.Timeout, DefaultPreviewTimeout)
+	maxBytes := cmp.Or(opts.MaxBytes, DefaultMaxFeedBytes)
 	if timeout < 0 || maxBytes <= 0 {
 		return nil, errors.New("抓取限制参数无效")
 	}
@@ -213,7 +208,7 @@ func PreviewFeed(ctx context.Context, rawURL string, opts FetchOptions) (*FeedPr
 
 	limit := min(3, len(parsed.Items))
 	previewItems := make([]FeedPreviewItem, 0, limit)
-	for i := 0; i < limit; i++ {
+	for i := range limit {
 		previewItems = append(previewItems, FeedPreviewItem{Title: parsed.Items[i].Title})
 	}
 	return &FeedPreview{
@@ -242,14 +237,8 @@ func FetchFeed(
 		return FetchResult{Status: FetchStatusSkipped}, nil
 	}
 
-	timeout := opts.Timeout
-	if timeout == 0 {
-		timeout = DefaultFetchTimeout
-	}
-	maxBytes := opts.MaxBytes
-	if maxBytes == 0 {
-		maxBytes = DefaultMaxFeedBytes
-	}
+	timeout := cmp.Or(opts.Timeout, DefaultFetchTimeout)
+	maxBytes := cmp.Or(opts.MaxBytes, DefaultMaxFeedBytes)
 	if timeout < 0 || maxBytes <= 0 {
 		return FetchResult{}, errors.New("抓取限制参数无效")
 	}
@@ -325,10 +314,7 @@ func FetchFeed(
 			return
 		}
 
-		baseURL := finalURL
-		if baseURL == "" {
-			baseURL = feed.URL
-		}
+		baseURL := cmp.Or(finalURL, feed.URL)
 		parsed, err := ParseFeed(body, baseURL)
 		if err != nil {
 			fetchErr = &FeedError{Message: "Feed XML 无效或格式暂未支持"}
@@ -356,8 +342,7 @@ func FetchFeed(
 		initial := feed.LastFetchedAt == nil
 
 		// Stable sort by PublishedAt DESC; undated items stay in source order after dated items.
-		sortedItems := make([]FeedItem, len(parsed.Items))
-		copy(sortedItems, parsed.Items)
+		sortedItems := slices.Clone(parsed.Items)
 		slices.SortStableFunc(sortedItems, func(a, b FeedItem) int {
 			switch {
 			case a.PublishedAt == nil && b.PublishedAt == nil:
@@ -366,12 +351,8 @@ func FetchFeed(
 				return 1
 			case b.PublishedAt == nil:
 				return -1
-			case *b.PublishedAt > *a.PublishedAt:
-				return 1
-			case *b.PublishedAt < *a.PublishedAt:
-				return -1
 			default:
-				return 0
+				return cmp.Compare(*b.PublishedAt, *a.PublishedAt)
 			}
 		})
 
@@ -428,17 +409,13 @@ func FetchFeed(
 		msg := "Feed 抓取或保存失败"
 		if errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
 			msg = "Feed 抓取超时"
-		} else {
-			var fe *FeedError
-			if errors.As(fetchErr, &fe) {
-				msg = fe.Message
-			}
+		} else if fe, ok := errors.AsType[*FeedError](fetchErr); ok {
+			msg = fe.Message
 		}
 		at := nowFn()
-		errCopy := msg
 		if err := repos.Feeds.UpdateFetch(ctx, feedID, db.FeedFetchPatch{
 			FailureCount: db.Some(feed.FailureCount + 1),
-			LastError:    db.Some(&errCopy),
+			LastError:    db.Some(new(msg)),
 			NextFetchAt:  db.Some(at + int64(feed.IntervalSeconds)*1000),
 			UpdatedAt:    db.Some(at),
 		}, &feed.URL); err != nil {
@@ -452,9 +429,8 @@ func FetchFeed(
 	}
 
 	at := nowFn()
-	atPtr := at
 	if err := repos.Feeds.UpdateFetch(ctx, feedID, db.FeedFetchPatch{
-		LastFetchedAt: db.Some(&atPtr),
+		LastFetchedAt: db.Some(new(at)),
 		NextFetchAt:   db.Some(at + int64(feed.IntervalSeconds)*1000),
 		ETag:          db.Some(etag),
 		LastModified:  db.Some(lastModified),
@@ -481,24 +457,13 @@ func matchesKeywords(item FeedItem, keywords, excludeKeywords []string) bool {
 	cleanedSummary = truncateRunes(cleanedSummary, 280)
 
 	haystack := strings.ToLower(item.Title + " " + cleanedSummary)
-
-	matches := len(keywords) == 0
-	if !matches {
-		for _, kw := range keywords {
-			if strings.Contains(haystack, strings.ToLower(kw)) {
-				matches = true
-				break
-			}
-		}
+	contains := func(kw string) bool {
+		return strings.Contains(haystack, strings.ToLower(kw))
 	}
-	if matches && len(excludeKeywords) > 0 {
-		for _, ex := range excludeKeywords {
-			if strings.Contains(haystack, strings.ToLower(ex)) {
-				return false
-			}
-		}
+	if len(keywords) > 0 && !slices.ContainsFunc(keywords, contains) {
+		return false
 	}
-	return matches
+	return !slices.ContainsFunc(excludeKeywords, contains)
 }
 
 func truncateRunes(s string, maxRunes int) string {

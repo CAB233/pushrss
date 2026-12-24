@@ -9,10 +9,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"pushrss/internal/core"
@@ -42,16 +43,11 @@ func openMigratedDB(t *testing.T) (*db.DB, *db.Repositories) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.Close() })
-	if err := d.Migrate(context.Background()); err != nil {
+	if err := d.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	return d, db.NewRepositories(d)
 }
-
-func strPtr(s string) *string { return &s }
-func intPtr(v int) *int       { return &v }
-func int64Ptr(v int64) *int64 { return &v }
-func boolPtr(v bool) *bool    { return &v }
 
 func TestSecretsAndTypeScriptInterop(t *testing.T) {
 	// Vector generated directly by packages/core/secrets.ts (WebCrypto AES-256-GCM).
@@ -207,12 +203,12 @@ func TestParseFeedAndFingerprintContract(t *testing.T) {
 	if fp := core.Fingerprint(a.Items[3]); fp != "hash:c0a7e4228bc11e3696c49623bd69a22d6192ceafb1f05b97b2b42903c986879e" {
 		t.Fatalf("TS fingerprint interop mismatch (null pubDate): got %q", fp)
 	}
-	fpSpecial := core.Fingerprint(core.FeedItem{Title: "a & <b>", PublishedAt: int64Ptr(1790294400000)})
+	fpSpecial := core.Fingerprint(core.FeedItem{Title: "a & <b>", PublishedAt: new(int64(1790294400000))})
 	if fpSpecial != "hash:9e941b86fdc062d970f758712b7dfdcc2f8ca12e39f764d940888d9a3ee69207" {
 		t.Fatalf("TS fingerprint interop mismatch (HTML chars): got %q", fpSpecial)
 	}
 	modified := a.Items[3]
-	modified.Content = strPtr("修改正文")
+	modified.Content = new("修改正文")
 	if core.Fingerprint(a.Items[3]) != core.Fingerprint(modified) {
 		t.Fatal("fingerprint must ignore content changes")
 	}
@@ -231,7 +227,7 @@ func TestParseFeedAndFingerprintContract(t *testing.T) {
 }
 
 func TestFetchFeedFullContract(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	_, repos := openMigratedDB(t)
 	rssFull := readFixture(t, "rss-full.xml")
 	atomFull := readFixture(t, "atom-full.xml")
@@ -325,13 +321,12 @@ func TestFetchFeedFullContract(t *testing.T) {
 
 	// 5. HTTP 404/429/500 & broken XML increment failureCount.
 	for _, st := range []int{404, 429, 500} {
-		code := st
 		respFactory = func(*http.Request) (*http.Response, error) {
-			return xmlResp(code, "私密响应内容", nil), nil
+			return xmlResp(st, "私密响应内容", nil), nil
 		}
 		res, _ := core.FetchFeed(ctx, repos, id, core.FetchOptions{Client: client, Now: nowFn})
 		if res.Status != core.FetchStatusFailed || strings.Contains(res.Error, "私密") {
-			t.Fatalf("unexpected error for HTTP %d: %+v", code, res)
+			t.Fatalf("unexpected error for HTTP %d: %+v", st, res)
 		}
 	}
 	respFactory = func(*http.Request) (*http.Response, error) { return xmlResp(200, "<broken>", nil), nil }
@@ -363,10 +358,9 @@ func TestFetchFeedFullContract(t *testing.T) {
 	}
 
 	// 8. Notification limit (1) + keyword filter + publishedAt DESC ordering + undated order preservation.
-	kws := []string{"匹配"}
 	if _, err := repos.Feeds.Edit(ctx, other, db.FeedEditPatch{
-		NotificationLimit: intPtr(1),
-		Keywords:          &kws,
+		NotificationLimit: new(1),
+		Keywords:          new([]string{"匹配"}),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +379,7 @@ func TestFetchFeedFullContract(t *testing.T) {
 	}
 
 	// Undated items preserve source order when limit=2.
-	if _, err := repos.Feeds.Edit(ctx, other, db.FeedEditPatch{NotificationLimit: intPtr(2)}); err != nil {
+	if _, err := repos.Feeds.Edit(ctx, other, db.FeedEditPatch{NotificationLimit: new(2)}); err != nil {
 		t.Fatal(err)
 	}
 	respFactory = func(*http.Request) (*http.Response, error) {
@@ -403,12 +397,10 @@ func TestFetchFeedFullContract(t *testing.T) {
 	}
 
 	// 9. Exclude keywords match title & summary case-insensitively while saving excluded items for dedup.
-	kws2 := []string{"发布"}
-	exKws := []string{"广告", "SPAM"}
 	if _, err := repos.Feeds.Edit(ctx, other, db.FeedEditPatch{
-		NotificationLimit: intPtr(10),
-		Keywords:          &kws2,
-		ExcludeKeywords:   &exKws,
+		NotificationLimit: new(10),
+		Keywords:          new([]string{"发布"}),
+		ExcludeKeywords:   new([]string{"广告", "SPAM"}),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -429,13 +421,34 @@ func TestFetchFeedFullContract(t *testing.T) {
 	if res, _ := core.FetchFeed(ctx, repos, id, core.FetchOptions{Client: client, Now: nowFn, MaxBytes: 10}); res.Status != core.FetchStatusFailed || res.Error != "Feed 响应超过大小限制" {
 		t.Fatalf("expected maxBytes failure, got %+v", res)
 	}
-	slowClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		<-r.Context().Done()
-		return nil, r.Context().Err()
-	})}
-	if res, _ := core.FetchFeed(ctx, repos, id, core.FetchOptions{Client: slowClient, Now: nowFn, Timeout: 10 * time.Millisecond}); res.Status != core.FetchStatusFailed || res.Error != "Feed 抓取超时" {
-		t.Fatalf("expected timeout failure, got %+v", res)
-	}
+	t.Run("timeout", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			tCtx := t.Context()
+			td, err := db.Open(":memory:")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer td.Close()
+			if err := td.Migrate(tCtx); err != nil {
+				t.Fatal(err)
+			}
+			tRepos := db.NewRepositories(td)
+			tID := db.NewUUID()
+			if _, err := tRepos.Feeds.Save(tCtx, db.Feed{
+				ID: tID, URL: "https://example.com/" + tID, Title: "超时测试", NotificationLimit: 10,
+				Enabled: true, IntervalSeconds: 60, NextFetchAt: 0, CreatedAt: 0, UpdatedAt: 0,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			slowClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			})}
+			if res, _ := core.FetchFeed(tCtx, tRepos, tID, core.FetchOptions{Client: slowClient, Now: nowFn, Timeout: core.DefaultFetchTimeout}); res.Status != core.FetchStatusFailed || res.Error != "Feed 抓取超时" {
+				t.Fatalf("expected timeout failure, got %+v", res)
+			}
+		})
+	})
 
 	// Redirect to private IP blocked by SSRF check.
 	ssrfClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -447,7 +460,7 @@ func TestFetchFeedFullContract(t *testing.T) {
 
 	// Concurrent URL change during fetch causes skip.
 	respFactory = func(*http.Request) (*http.Response, error) {
-		_, _ = repos.Feeds.Edit(ctx, id, db.FeedEditPatch{URL: strPtr("https://moved.example/rss")})
+		_, _ = repos.Feeds.Edit(ctx, id, db.FeedEditPatch{URL: new("https://moved.example/rss")})
 		return xmlResp(200, rssFull, nil), nil
 	}
 	if res, _ := core.FetchFeed(ctx, repos, id, core.FetchOptions{Client: client, Now: nowFn}); res.Status != core.FetchStatusSkipped {
@@ -463,7 +476,7 @@ func TestFetchFeedFullContract(t *testing.T) {
 }
 
 func TestNotificationsDispatchRetryAndJobConsumer(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	d, repos := openMigratedDB(t)
 	secrets, err := core.NewSecretStore(base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 32))))
 	if err != nil {
@@ -551,7 +564,7 @@ func TestNotificationsDispatchRetryAndJobConsumer(t *testing.T) {
 
 	item, err := repos.Items.Insert(ctx, db.FeedItem{
 		ID: db.NewUUID(), FeedID: fID, Fingerprint: "a",
-		Title: "<b>测试</b>", Summary: strPtr("<p>正文</p>"), Notify: true, CreatedAt: 0,
+		Title: "<b>测试</b>", Summary: new("<p>正文</p>"), Notify: true, CreatedAt: 0,
 	}, nil)
 	if err != nil || item == nil {
 		t.Fatalf("insert item failed: %v", err)
@@ -578,14 +591,14 @@ func TestNotificationsDispatchRetryAndJobConsumer(t *testing.T) {
 
 	// Concurrent SendDelivery: only one sends, the other skips.
 	resCh := make(chan string, 2)
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		go func() {
 			r, _ := core.SendDelivery(ctx, services, aid)
 			resCh <- r
 		}()
 	}
 	pair := []string{<-resCh, <-resCh}
-	sort.Strings(pair)
+	slices.Sort(pair)
 	if pair[0] != core.SendResultSent || pair[1] != core.SendResultSkipped {
 		t.Fatalf("expected [sent, skipped], got %v", pair)
 	}
@@ -623,7 +636,7 @@ func TestNotificationsDispatchRetryAndJobConsumer(t *testing.T) {
 	// 5-attempt cap -> failed -> manual RetryDelivery -> unknown error -> manual RetryDelivery -> sent.
 	item2, _ := repos.Items.Insert(ctx, db.FeedItem{
 		ID: db.NewUUID(), FeedID: fID, Fingerprint: "b", Title: "测试",
-		PublishedAt: int64Ptr(1790380800000), Notify: true, CreatedAt: 0,
+		PublishedAt: new(int64(1790380800000)), Notify: true, CreatedAt: 0,
 	}, nil)
 	ids2, _ := core.DispatchItems(ctx, services, []db.FeedItem{*item2})
 	var targetID string
@@ -675,7 +688,7 @@ func TestNotificationsDispatchRetryAndJobConsumer(t *testing.T) {
 }
 
 func TestConsumeJobEndToEnd(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	d, repos := openMigratedDB(t)
 	secrets, _ := core.NewSecretStore(base64.StdEncoding.EncodeToString([]byte(strings.Repeat("a", 32))))
 
@@ -717,7 +730,7 @@ func TestConsumeJobEndToEnd(t *testing.T) {
 	if err := queue.Recover(ctx, db.FeedScanOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		ok, err := core.ConsumeJob(ctx, queue, baseServices, fetchOpts)
 		if err != nil {
 			t.Fatal(err)
@@ -735,7 +748,7 @@ func TestConsumeJobEndToEnd(t *testing.T) {
 	if err := queue.Enqueue(ctx, db.Job{Type: db.JobTypeFetchFeed, FeedID: "f1"}, &now); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 4; i++ {
+	for range 4 {
 		ok, err := core.ConsumeJob(ctx, queue, baseServices, fetchOpts)
 		if err != nil {
 			t.Fatal(err)

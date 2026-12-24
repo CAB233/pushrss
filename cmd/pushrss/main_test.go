@@ -24,7 +24,7 @@ func TestCLIMigrateAndBackupSubcommands(t *testing.T) {
 	t.Setenv("DATABASE_PATH", dbPath)
 
 	var out, errBuf bytes.Buffer
-	if err := run(context.Background(), []string{"migrate"}, &out, &errBuf); err != nil {
+	if err := run(t.Context(), []string{"migrate"}, &out, &errBuf); err != nil {
 		t.Fatalf("migrate failed: %v", err)
 	}
 	if !strings.Contains(out.String(), "数据库迁移完成") {
@@ -37,7 +37,7 @@ func TestCLIMigrateAndBackupSubcommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	repos := db.NewRepositories(d)
-	if _, err := repos.Feeds.Save(context.Background(), db.Feed{
+	if _, err := repos.Feeds.Save(t.Context(), db.Feed{
 		ID: "f1", URL: "https://cli.example/rss", Title: "CLI Feed", NotificationLimit: 10,
 		Enabled: true, IntervalSeconds: 1800, NextFetchAt: 0, CreatedAt: 1, UpdatedAt: 1,
 	}); err != nil {
@@ -47,12 +47,12 @@ func TestCLIMigrateAndBackupSubcommands(t *testing.T) {
 	_ = d.Close()
 
 	// Backup usage error when missing path.
-	if err := run(context.Background(), []string{"backup"}, &out, &errBuf); err == nil {
+	if err := run(t.Context(), []string{"backup"}, &out, &errBuf); err == nil {
 		t.Fatal("expected error for backup without destination")
 	}
 
 	out.Reset()
-	if err := run(context.Background(), []string{"backup", snapPath}, &out, &errBuf); err != nil {
+	if err := run(t.Context(), []string{"backup", snapPath}, &out, &errBuf); err != nil {
 		t.Fatalf("backup failed: %v", err)
 	}
 	if !strings.Contains(out.String(), "数据库一致性备份已生成") {
@@ -65,13 +65,13 @@ func TestCLIMigrateAndBackupSubcommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer snapDB.Close()
-	got, err := db.NewRepositories(snapDB).Feeds.Get(context.Background(), "f1")
+	got, err := db.NewRepositories(snapDB).Feeds.Get(t.Context(), "f1")
 	if err != nil || got == nil || got.Title != "CLI Feed" {
 		t.Fatalf("snapshot missing seeded feed: %+v, err=%v", got, err)
 	}
 
 	// Unknown subcommand fails.
-	if err := run(context.Background(), []string{"unknown"}, &out, &errBuf); err == nil {
+	if err := run(t.Context(), []string{"unknown"}, &out, &errBuf); err == nil {
 		t.Fatal("expected error for unknown subcommand")
 	}
 }
@@ -92,7 +92,7 @@ func TestRuntimeAssemblyPersistenceAndUnconfiguredMode(t *testing.T) {
 	}
 
 	// 1. Start runtime, create a channel, close cleanly.
-	ctx1, cancel1 := context.WithCancel(context.Background())
+	ctx1, cancel1 := context.WithCancel(t.Context())
 	rt1, err := buildRuntime(ctx1, cfg, nil)
 	if err != nil {
 		cancel1()
@@ -119,7 +119,7 @@ func TestRuntimeAssemblyPersistenceAndUnconfiguredMode(t *testing.T) {
 	}
 
 	// 2. Reopen runtime and confirm channel persisted.
-	ctx2, cancel2 := context.WithCancel(context.Background())
+	ctx2, cancel2 := context.WithCancel(t.Context())
 	rt2, err := buildRuntime(ctx2, cfg, nil)
 	if err != nil {
 		cancel2()
@@ -141,7 +141,7 @@ func TestRuntimeAssemblyPersistenceAndUnconfiguredMode(t *testing.T) {
 	// 3. Unconfigured runtime serves /health (200) and /api/status (503).
 	unconfCfg := cfg
 	unconfCfg.AdminPassword = ""
-	rt3, err := buildRuntime(context.Background(), unconfCfg, nil)
+	rt3, err := buildRuntime(t.Context(), unconfCfg, nil)
 	if err != nil {
 		t.Fatalf("unconfigured buildRuntime failed: %v", err)
 	}

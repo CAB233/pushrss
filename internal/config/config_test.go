@@ -163,3 +163,24 @@ func TestLoadMissingDotEnvIsIgnored(t *testing.T) {
 		t.Fatalf("expected valid default config")
 	}
 }
+
+func TestListenAddrIPv6(t *testing.T) {
+	cases := []struct {
+		host string
+		port int
+		want string
+	}{
+		{"127.0.0.1", 8000, "127.0.0.1:8000"},
+		{"0.0.0.0", 9090, "0.0.0.0:9090"},
+		{"localhost", 8080, "localhost:8080"},
+		{"::1", 8000, "[::1]:8000"},
+		{"::", 8000, "[::]:8000"},
+		{"2001:db8::1", 443, "[2001:db8::1]:443"},
+	}
+	for _, tc := range cases {
+		cfg := Config{Host: tc.host, Port: tc.port}
+		if got := cfg.ListenAddr(); got != tc.want {
+			t.Errorf("ListenAddr(%q, %d) = %q, want %q", tc.host, tc.port, got, tc.want)
+		}
+	}
+}

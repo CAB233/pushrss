@@ -91,7 +91,7 @@ func New(opts Options) *Scheduler {
 
 // Notify wakes idle workers so newly enqueued jobs execute immediately.
 func (s *Scheduler) Notify() {
-	for i := 0; i < s.workers; i++ {
+	for range s.workers {
 		select {
 		case s.wakeCh <- struct{}{}:
 		default:
@@ -115,9 +115,8 @@ func (s *Scheduler) Start(parent context.Context) {
 
 	// Immediate startup scan + recovery before entering periodic loop.
 	lastCheckedAt := s.now()
-	scanTrue := true
 	if err := s.queue.Recover(ctx, db.FeedScanOptions{
-		ScanFeeds:            &scanTrue,
+		ScanFeeds:            new(true),
 		FetchIntervalSeconds: s.fetchIntervalSeconds,
 	}); err != nil && ctx.Err() == nil {
 		s.onError(err)
@@ -125,19 +124,15 @@ func (s *Scheduler) Start(parent context.Context) {
 	s.Notify()
 
 	// Periodic recovery & due-feed scan loop.
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
+	s.wg.Go(func() {
 		s.runRecoveryLoop(ctx, lastCheckedAt)
-	}()
+	})
 
 	// Bounded worker pool.
-	for i := 0; i < s.workers; i++ {
-		s.wg.Add(1)
-		go func() {
-			defer s.wg.Done()
+	for range s.workers {
+		s.wg.Go(func() {
 			s.runWorker(ctx)
-		}()
+		})
 	}
 }
 

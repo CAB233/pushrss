@@ -1,10 +1,12 @@
 package core
 
 import (
+	"cmp"
 	"encoding/xml"
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -33,10 +35,7 @@ func ExportOPML(feeds []OpmlFeedInput, createdAt time.Time) string {
 	categoryOrder := make([]string, 0)
 	grouped := make(map[string][]OpmlFeedInput)
 	for _, feed := range feeds {
-		cat := strings.TrimSpace(feed.Category)
-		if cat == "" {
-			cat = "未分类"
-		}
+		cat := cmp.Or(strings.TrimSpace(feed.Category), "未分类")
 		if _, exists := grouped[cat]; !exists {
 			categoryOrder = append(categoryOrder, cat)
 		}
@@ -62,10 +61,7 @@ func ExportOPML(feeds []OpmlFeedInput, createdAt time.Time) string {
 		b.WriteString(escCat)
 		b.WriteString("\">\n")
 		for _, feed := range grouped[cat] {
-			label := strings.TrimSpace(feed.Title)
-			if label == "" {
-				label = feed.URL
-			}
+			label := cmp.Or(strings.TrimSpace(feed.Title), feed.URL)
 			escLabel := escapeXMLAttr(label)
 			escURL := escapeXMLAttr(feed.URL)
 			b.WriteString("      <outline type=\"rss\" text=\"")
@@ -129,16 +125,13 @@ func ParseOPML(rawXML string) ([]OpmlEntry, error) {
 			xmlURL := attrs["xmlurl"]
 			if xmlURL != "" {
 				category := "未分类"
-				for i := len(stack) - 1; i >= 0; i-- {
-					if stack[i] != "" {
-						category = stack[i]
+				for _, s := range slices.Backward(stack) {
+					if s != "" {
+						category = s
 						break
 					}
 				}
-				title := attrs["title"]
-				if title == "" {
-					title = attrs["text"]
-				}
+				title := cmp.Or(attrs["title"], attrs["text"])
 				entries = append(entries, OpmlEntry{
 					URL:      xmlURL,
 					Title:    title,
@@ -146,10 +139,7 @@ func ParseOPML(rawXML string) ([]OpmlEntry, error) {
 				})
 				stack = append(stack, "")
 			} else {
-				folder := attrs["text"]
-				if folder == "" {
-					folder = attrs["title"]
-				}
+				folder := cmp.Or(attrs["text"], attrs["title"])
 				stack = append(stack, folder)
 			}
 		case xml.EndElement:

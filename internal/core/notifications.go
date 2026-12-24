@@ -62,16 +62,14 @@ func DispatchItems(ctx context.Context, services *NotificationServices, items []
 		}
 		for _, ch := range channels {
 			ts := services.now()
-			itemID := item.ID
-			nextAttempt := ts
 			row, err := services.Repos.Deliveries.Insert(ctx, db.Delivery{
 				ID:            db.NewUUID(),
-				ItemID:        &itemID,
+				ItemID:        new(item.ID),
 				ChannelID:     ch.ID,
 				Status:        db.DeliveryStatusPending,
 				CreatedAt:     ts,
 				UpdatedAt:     ts,
-				NextAttemptAt: &nextAttempt,
+				NextAttemptAt: new(ts),
 			})
 			if err != nil {
 				return ids, err
@@ -174,8 +172,7 @@ func SendDelivery(ctx context.Context, services *NotificationServices, deliveryI
 			msg.FeedTitle = feed.Title
 		}
 		if item.PublishedAt != nil {
-			iso := time.UnixMilli(*item.PublishedAt).UTC().Format("2006-01-02T15:04:05.000Z")
-			msg.PublishedAt = &iso
+			msg.PublishedAt = new(time.UnixMilli(*item.PublishedAt).UTC().Format("2006-01-02T15:04:05.000Z"))
 		}
 		result = sendToChannel(ctx, services, row.ChannelID, msg)
 	} else {
@@ -184,15 +181,13 @@ func SendDelivery(ctx context.Context, services *NotificationServices, deliveryI
 
 	completed := services.now()
 	if result.OK {
-		sentAt := completed
 		var extID *string
 		if result.ExternalMessageID != "" {
-			v := result.ExternalMessageID
-			extID = &v
+			extID = new(result.ExternalMessageID)
 		}
 		if err := services.Repos.Deliveries.Update(ctx, row.ID, db.DeliveryUpdatePatch{
 			Status:            db.Some(db.DeliveryStatusSent),
-			SentAt:            db.Some(&sentAt),
+			SentAt:            db.Some(new(completed)),
 			ExternalMessageID: db.Some(extID),
 			LastError:         db.Some[*string](nil),
 			NextAttemptAt:     db.Some[*int64](nil),
@@ -208,16 +203,12 @@ func SendDelivery(ctx context.Context, services *NotificationServices, deliveryI
 	status := db.DeliveryStatusFailed
 	if retry {
 		status = db.DeliveryStatusPending
-		shift := row.Attempts - 1
-		if shift < 0 {
-			shift = 0
-		}
+		shift := max(row.Attempts-1, 0)
 		backoffSec := RetryBaseSeconds * (1 << uint(shift))
-		if result.RetryAfterSeconds != nil && *result.RetryAfterSeconds > backoffSec {
-			backoffSec = *result.RetryAfterSeconds
+		if result.RetryAfterSeconds != nil {
+			backoffSec = max(backoffSec, *result.RetryAfterSeconds)
 		}
-		next := completed + int64(backoffSec)*1000
-		nextAttempt = &next
+		nextAttempt = new(completed + int64(backoffSec)*1000)
 	}
 
 	errText := result.Error
@@ -226,7 +217,7 @@ func SendDelivery(ctx context.Context, services *NotificationServices, deliveryI
 	}
 	if err := services.Repos.Deliveries.Update(ctx, row.ID, db.DeliveryUpdatePatch{
 		Status:        db.Some(status),
-		LastError:     db.Some(&errText),
+		LastError:     db.Some(new(errText)),
 		NextAttemptAt: db.Some(nextAttempt),
 		UpdatedAt:     db.Some(completed),
 	}); err != nil {
@@ -278,8 +269,7 @@ func TestChannelAndRecord(ctx context.Context, services *NotificationServices, c
 	result := TestChannel(ctx, services, channelID)
 	var errPtr *string
 	if !result.OK {
-		e := result.Error
-		errPtr = &e
+		errPtr = new(result.Error)
 	}
 	if err := services.Repos.Channels.RecordTest(ctx, channelID, services.now(), errPtr); err != nil {
 		return result, err

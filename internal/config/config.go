@@ -2,9 +2,11 @@ package config
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -45,7 +47,7 @@ func (c Config) EffectiveFetchIntervalSeconds() int {
 
 // ListenAddr returns the host:port listen address.
 func (c Config) ListenAddr() string {
-	return fmt.Sprintf("%s:%d", c.Host, c.Port)
+	return net.JoinHostPort(c.Host, strconv.Itoa(c.Port))
 }
 
 // IsConfigured reports whether both admin password and master key are non-empty.
@@ -58,8 +60,8 @@ func (c Config) IsConfigured() bool {
 // Existing process environment variables always take precedence over .env entries.
 func Load(dotenvPaths ...string) (Config, error) {
 	path := ".env"
-	if len(dotenvPaths) > 0 && dotenvPaths[0] != "" {
-		path = dotenvPaths[0]
+	if len(dotenvPaths) > 0 {
+		path = cmp.Or(dotenvPaths[0], ".env")
 	}
 	fileVars, err := ParseDotEnvFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -85,29 +87,18 @@ func LoadFromLookup(lookup func(string) (string, bool)) (Config, error) {
 		return v
 	}
 
-	host := strings.TrimSpace(get("HOST"))
-	if host == "" {
-		host = DefaultHost
-	}
+	host := cmp.Or(strings.TrimSpace(get("HOST")), DefaultHost)
 
 	port, err := parsePort(get("PORT"))
 	if err != nil {
 		return Config{}, err
 	}
 
-	databasePath := strings.TrimSpace(get("DATABASE_PATH"))
-	if databasePath == "" {
-		databasePath = DefaultDatabasePath
-	}
+	databasePath := cmp.Or(strings.TrimSpace(get("DATABASE_PATH")), DefaultDatabasePath)
 
 	masterKey := strings.TrimSpace(get("PUSHRSS_MASTER_KEY"))
 
-	adminPassword, ok := lookup("PUSHRSS_ADMIN_PASSWORD")
-	if !ok || adminPassword == "" {
-		if fallback, ok := lookup("PUSHRSS_ADMIN_TOKEN"); ok && fallback != "" {
-			adminPassword = fallback
-		}
-	}
+	adminPassword := cmp.Or(get("PUSHRSS_ADMIN_PASSWORD"), get("PUSHRSS_ADMIN_TOKEN"))
 
 	fetchMinutes, err := parseOptionalMinutes(get("PUSHRSS_FETCH_INTERVAL_MINUTES"), "PUSHRSS_FETCH_INTERVAL_MINUTES")
 	if err != nil {
@@ -115,8 +106,7 @@ func LoadFromLookup(lookup func(string) (string, bool)) (Config, error) {
 	}
 	var fetchIntervalSeconds *int
 	if fetchMinutes != nil {
-		sec := *fetchMinutes * 60
-		fetchIntervalSeconds = &sec
+		fetchIntervalSeconds = new(*fetchMinutes * 60)
 	}
 
 	checkMinutes, err := parseOptionalMinutes(get("PUSHRSS_CHECK_INTERVAL_MINUTES"), "PUSHRSS_CHECK_INTERVAL_MINUTES")
@@ -165,19 +155,18 @@ func ParseDotEnvFile(path string) (map[string]string, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if strings.HasPrefix(line, "export ") {
-			line = strings.TrimSpace(strings.TrimPrefix(line, "export "))
+		if after, ok := strings.CutPrefix(line, "export "); ok {
+			line = strings.TrimSpace(after)
 		}
-		idx := strings.IndexByte(line, '=')
-		if idx <= 0 {
+		rawKey, rawVal, ok := strings.Cut(line, "=")
+		if !ok {
 			continue
 		}
-		key := strings.TrimSpace(line[:idx])
+		key := strings.TrimSpace(rawKey)
 		if key == "" {
 			continue
 		}
-		rawVal := strings.TrimSpace(line[idx+1:])
-		values[key] = parseDotEnvValue(rawVal)
+		values[key] = parseDotEnvValue(strings.TrimSpace(rawVal))
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, err
@@ -218,7 +207,7 @@ func parseDotEnvValue(raw string) string {
 		return b.String()
 	}
 	// Strip inline comments preceded by whitespace for unquoted values.
-	for i := 0; i < len(raw); i++ {
+	for i := range len(raw) {
 		if raw[i] == '#' && i > 0 && (raw[i-1] == ' ' || raw[i-1] == '\t') {
 			return strings.TrimSpace(raw[:i])
 		}
@@ -271,15 +260,14 @@ func parseOptionalMinutes(raw string, name string) (*int, error) {
 	if err != nil || parsed <= 0 || parsed > maxSafeMinutes || parsed > maxIntMinutes {
 		return nil, fmt.Errorf("%s 必须是正整数分钟", name)
 	}
-	val := int(parsed)
-	return &val, nil
+	return new(int(parsed)), nil
 }
 
 func isAllDigits(s string) bool {
 	if s == "" {
 		return false
 	}
-	for i := 0; i < len(s); i++ {
+	for i := range len(s) {
 		if s[i] < '0' || s[i] > '9' {
 			return false
 		}

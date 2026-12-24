@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -72,10 +73,7 @@ func ParseFeed(rawXML string, sourceURL string) (*ParsedFeed, error) {
 
 	siteURL := ""
 	if parsed.Link != "" {
-		base := meta.feedBase
-		if meta.feedLinkBase != "" {
-			base = meta.feedLinkBase
-		}
+		base := cmp.Or(meta.feedLinkBase, meta.feedBase)
 		if resolved := resolveHTTPURL(parsed.Link, base); resolved != nil {
 			siteURL = *resolved
 		}
@@ -96,9 +94,7 @@ func ParseFeed(rawXML string, sourceURL string) (*ParsedFeed, error) {
 		if parsed.FeedType == "atom" && i < len(meta.itemHTMLTitles) && meta.itemHTMLTitles[i] {
 			title = decodeXMLEntities(title)
 		}
-		if title == "" {
-			title = "无标题"
-		}
+		title = cmp.Or(title, "无标题")
 
 		rawGUID := strings.TrimSpace(item.GUID)
 		if parsed.FeedType == "atom" && i < len(meta.itemRawIDs) && meta.itemRawIDs[i] != "" {
@@ -125,11 +121,9 @@ func ParseFeed(rawXML string, sourceURL string) (*ParsedFeed, error) {
 
 		var publishedAt *int64
 		if item.PublishedParsed != nil {
-			ms := item.PublishedParsed.UTC().UnixMilli()
-			publishedAt = &ms
+			publishedAt = new(item.PublishedParsed.UTC().UnixMilli())
 		} else if parsed.FeedType == "atom" && item.UpdatedParsed != nil {
-			ms := item.UpdatedParsed.UTC().UnixMilli()
-			publishedAt = &ms
+			publishedAt = new(item.UpdatedParsed.UTC().UnixMilli())
 		}
 
 		items = append(items, FeedItem{
@@ -211,8 +205,7 @@ func formatAuthors(authors []*gofeed.Person, primary *gofeed.Person) *string {
 	if len(names) == 0 {
 		return nil
 	}
-	joined := strings.Join(names, ", ")
-	return &joined
+	return new(strings.Join(names, ", "))
 }
 
 func resolveHTTPURL(raw string, base string) *string {
@@ -241,8 +234,7 @@ func resolveHTTPURL(raw string, base string) *string {
 		return nil
 	}
 	resolved.Scheme = scheme
-	s := resolved.String()
-	return &s
+	return new(resolved.String())
 }
 
 type xmlBaseMeta struct {
@@ -419,15 +411,17 @@ func decodeXMLEntities(s string) string {
 		case "quot":
 			return `"`
 		}
-		if strings.HasPrefix(ref, "#") {
+		if digits, ok := strings.CutPrefix(ref, "#"); ok {
 			base := 10
-			digits := ref[1:]
-			if strings.HasPrefix(strings.ToLower(digits), "x") {
+			if after, ok := strings.CutPrefix(digits, "x"); ok {
 				base = 16
-				digits = digits[1:]
+				digits = after
+			} else if after, ok := strings.CutPrefix(digits, "X"); ok {
+				base = 16
+				digits = after
 			}
 			var cp uint64
-			for i := 0; i < len(digits); i++ {
+			for i := range len(digits) {
 				ch := digits[i]
 				var d uint64
 				switch {

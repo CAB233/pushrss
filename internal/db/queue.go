@@ -234,7 +234,7 @@ func (q *Queue) Recover(ctx context.Context, opts FeedScanOptions) error {
 		// 3. Ensure pending deliveries without active jobs have send_notification jobs.
 		type pendingDelivery struct {
 			id            string
-			nextAttemptAt sql.NullInt64
+			nextAttemptAt sql.Null[int64]
 		}
 		var pending []pendingDelivery
 		rows, err = conn.QueryContext(
@@ -269,7 +269,7 @@ func (q *Queue) Recover(ctx context.Context, opts FeedScanOptions) error {
 		for _, p := range pending {
 			at := q.now()
 			if p.nextAttemptAt.Valid {
-				at = p.nextAttemptAt.Int64
+				at = p.nextAttemptAt.V
 			}
 			if err := q.insertJob(ctx, conn, Job{Type: JobTypeSendNotification, DeliveryID: p.id}, at); err != nil {
 				return err
@@ -427,10 +427,7 @@ func (q *Queue) Finish(ctx context.Context, claim *ClaimedJob, failed bool) erro
 			}
 			lastErr = "任务执行失败"
 		}
-		shift := claim.Attempts - 1
-		if shift < 0 {
-			shift = 0
-		}
+		shift := max(claim.Attempts-1, 0)
 		ts := q.now()
 		availableAt := ts + jobRetryBaseMS*(int64(1)<<uint(shift))
 		_, err := conn.ExecContext(

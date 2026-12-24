@@ -98,13 +98,14 @@ func runBackup(ctx context.Context, cfg config.Config, destPath string, stdout i
 
 // Runtime holds an assembled PushRSS HTTP handler and background lifecycle.
 type Runtime struct {
-	Handler   http.Handler
-	DB        *db.DB
-	Queue     *db.Queue
-	Scheduler *scheduler.Scheduler
+	Handler     http.Handler
+	DB          *db.DB
+	Queue       *db.Queue
+	Scheduler   *scheduler.Scheduler
+	assetCloser io.Closer
 }
 
-// Close gracefully stops the scheduler and closes the SQLite database.
+// Close gracefully stops the scheduler and closes the static asset root and SQLite database.
 func (r *Runtime) Close() error {
 	if r == nil {
 		return nil
@@ -112,10 +113,14 @@ func (r *Runtime) Close() error {
 	if r.Scheduler != nil {
 		r.Scheduler.Close()
 	}
-	if r.DB != nil {
-		return r.DB.Close()
+	var closeErr error
+	if r.assetCloser != nil {
+		closeErr = errors.Join(closeErr, r.assetCloser.Close())
 	}
-	return nil
+	if r.DB != nil {
+		closeErr = errors.Join(closeErr, r.DB.Close())
+	}
+	return closeErr
 }
 
 // RuntimeOptions allows injecting test doubles (e.g. HTTP client or notifiers)
@@ -204,6 +209,9 @@ func buildRuntime(ctx context.Context, cfg config.Config, opts *RuntimeOptions) 
 			return nil, err
 		}
 		assetHandler = h
+		if c, ok := h.(io.Closer); ok {
+			rt.assetCloser = c
+		}
 	} else {
 		h, err := web.NewEmbeddedHandler()
 		if err != nil {

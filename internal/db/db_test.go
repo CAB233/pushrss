@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"pushrss/internal/db"
@@ -18,19 +19,14 @@ func openTestDB(t *testing.T, path string) *db.DB {
 		t.Fatalf("Open(%q): %v", path, err)
 	}
 	t.Cleanup(func() { _ = d.Close() })
-	if err := d.Migrate(context.Background()); err != nil {
+	if err := d.Migrate(t.Context()); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
 	return d
 }
 
-func strPtr(s string) *string { return &s }
-func int64Ptr(v int64) *int64 { return &v }
-func intPtr(v int) *int       { return &v }
-func boolPtr(v bool) *bool    { return &v }
-
 func TestMigrationsIdempotentAndExistingDBCompatible(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	d := openTestDB(t, ":memory:")
 
 	// Re-running Migrate must be idempotent.
@@ -72,7 +68,7 @@ func TestMigrationsIdempotentAndExistingDBCompatible(t *testing.T) {
 }
 
 func TestRepositoriesContract(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	d := openTestDB(t, ":memory:")
 	r := db.NewRepositories(d)
 
@@ -139,13 +135,13 @@ func TestRepositoriesContract(t *testing.T) {
 	}
 
 	if err := r.Feeds.UpdateFetch(ctx, f, db.FeedFetchPatch{
-		LastFetchedAt: db.Some(int64Ptr(10)),
+		LastFetchedAt: db.Some(new(int64(10))),
 		LastError:     db.Some[*string](nil),
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Feeds.UpdateFetch(ctx, g, db.FeedFetchPatch{
-		LastError: db.Some(strPtr("抓取失败")),
+		LastError: db.Some(new("抓取失败")),
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +313,7 @@ func TestRepositoriesContract(t *testing.T) {
 	if err := r.Deliveries.Update(ctx, prefix+"delivery"+c, db.DeliveryUpdatePatch{
 		Status:    db.Some(db.DeliveryStatusSent),
 		Attempts:  db.Some(1),
-		SentAt:    db.Some(int64Ptr(100)),
+		SentAt:    db.Some(new(int64(100))),
 		UpdatedAt: db.Some(int64(100)),
 	}); err != nil {
 		t.Fatal(err)
@@ -325,7 +321,7 @@ func TestRepositoriesContract(t *testing.T) {
 	if err := r.Channels.RecordTest(ctx, c, 150, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Channels.RecordTest(ctx, ch2, 160, strPtr("测试失败")); err != nil {
+	if err := r.Channels.RecordTest(ctx, ch2, 160, new("测试失败")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -368,15 +364,15 @@ func TestRepositoriesContract(t *testing.T) {
 
 	// Edit URL resets etag/lastModified/lastFetchedAt/lastError/failureCount.
 	if err := r.Feeds.UpdateFetch(ctx, f, db.FeedFetchPatch{
-		ETag:         db.Some(strPtr(`"v1"`)),
-		LastModified: db.Some(strPtr("Mon")),
+		ETag:         db.Some(new(`"v1"`)),
+		LastModified: db.Some(new("Mon")),
 		FailureCount: db.Some(3),
-		LastError:    db.Some(strPtr("err")),
+		LastError:    db.Some(new("err")),
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	edited, err := r.Feeds.Edit(ctx, f, db.FeedEditPatch{
-		URL: strPtr("https://moved.example/" + f),
+		URL: new("https://moved.example/" + f),
 	})
 	if err != nil || edited == nil {
 		t.Fatalf("Feeds.Edit failed: %v", err)
@@ -404,7 +400,7 @@ func TestRepositoriesContract(t *testing.T) {
 }
 
 func TestQueueDualConnectionLeaseRecoveryAndRetention(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	dbPath := filepath.Join(t.TempDir(), "queue.db")
 
 	a, err := db.Open(dbPath)
@@ -514,8 +510,7 @@ func TestQueueDualConnectionLeaseRecoveryAndRetention(t *testing.T) {
 	}
 
 	// Manual enqueue pulls available_at forward.
-	later := now + 10_000
-	if err := qa.Enqueue(ctx, db.Job{Type: db.JobTypeFetchFeed, FeedID: "manual"}, &later); err != nil {
+	if err := qa.Enqueue(ctx, db.Job{Type: db.JobTypeFetchFeed, FeedID: "manual"}, new(now+10_000)); err != nil {
 		t.Fatal(err)
 	}
 	if err := qa.Enqueue(ctx, db.Job{Type: db.JobTypeFetchFeed, FeedID: "manual"}, &now); err != nil {
@@ -543,97 +538,116 @@ func TestQueueDualConnectionLeaseRecoveryAndRetention(t *testing.T) {
 }
 
 func TestQueueRecoverOutboxIntervalSyncAndRenew(t *testing.T) {
-	ctx := context.Background()
-	d := openTestDB(t, ":memory:")
-	r := db.NewRepositories(d)
-
-	now := int64(10_000)
-	q := db.NewQueue(d, func() int64 { return now })
-	q.SetRenewInterval(10 * time.Millisecond)
-
-	if _, err := r.Channels.Save(ctx, db.Channel{
-		ID: "ch1", Name: "ch1", Type: "telegram", EncryptedConfig: "v1.x", Enabled: true, CreatedAt: now, UpdatedAt: now,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.Feeds.Save(ctx, db.Feed{
-		ID: "f_custom", URL: "https://custom.example/rss", Title: "c", NotificationLimit: 10,
-		Enabled: true, IntervalSeconds: 600, CustomInterval: true, NextFetchAt: now + 600_000, CreatedAt: now, UpdatedAt: now,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.Feeds.Save(ctx, db.Feed{
-		ID: "f_default", URL: "https://default.example/rss", Title: "d", NotificationLimit: 10,
-		Enabled: true, IntervalSeconds: 1800, CustomInterval: false, NextFetchAt: now + 1_800_000, CreatedAt: now, UpdatedAt: now,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.Subscriptions.Add(ctx, db.Subscription{FeedID: "f_custom", ChannelID: "ch1"}); err != nil {
-		t.Fatal(err)
-	}
-
-	// Simulate item inserted before crash: trigger populates notification_outbox.
-	if _, err := r.Items.Insert(ctx, db.FeedItem{
-		ID: "orphan-item", FeedID: "f_custom", Fingerprint: "orphan", Title: "待恢复", Notify: true, CreatedAt: now,
-	}, nil); err != nil {
-		t.Fatal(err)
-	}
-
-	// Recover drains outbox, creates delivery + send_notification job, and syncs non-custom feed interval.
-	if err := q.Recover(ctx, db.FeedScanOptions{FetchIntervalSeconds: intPtr(3600)}); err != nil {
-		t.Fatal(err)
-	}
-
-	fCustom, _ := r.Feeds.Get(ctx, "f_custom")
-	fDefault, _ := r.Feeds.Get(ctx, "f_default")
-	if fCustom.IntervalSeconds != 600 || !fCustom.CustomInterval {
-		t.Fatalf("custom interval feed should not be synced: %+v", fCustom)
-	}
-	if fDefault.IntervalSeconds != 3600 || fDefault.CustomInterval || fDefault.NextFetchAt != now+3_600_000 {
-		t.Fatalf("default interval feed should sync to 3600s: %+v", fDefault)
-	}
-
-	deliveries, _ := r.Deliveries.List(ctx, "", 50, 0)
-	if len(deliveries) != 1 || deliveries[0].ItemID == nil || *deliveries[0].ItemID != "orphan-item" {
-		t.Fatalf("expected 1 delivery recovered from outbox, got %+v", deliveries)
-	}
-
-	// Verify Consume triggers background lease renewal cleanly and completes the delivery.
-	ran := false
-	ok, err := q.Consume(ctx, func(c context.Context, claim *db.ClaimedJob, repos *db.Repositories, jq db.JobQueue, assertActive func(context.Context) error) error {
-		ran = true
-		time.Sleep(35 * time.Millisecond)
-		if err := assertActive(c); err != nil {
-			return err
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		d, err := db.Open(":memory:")
+		if err != nil {
+			t.Fatal(err)
 		}
-		if claim.Job.Type == db.JobTypeSendNotification {
-			sentAt := now
-			return repos.Deliveries.Update(c, claim.Job.DeliveryID, db.DeliveryUpdatePatch{
-				Status:    db.Some(db.DeliveryStatusSent),
-				SentAt:    db.Some(&sentAt),
-				UpdatedAt: db.Some(now),
-			})
+		defer d.Close()
+		if err := d.Migrate(ctx); err != nil {
+			t.Fatal(err)
 		}
-		return nil
+		r := db.NewRepositories(d)
+
+		now := time.Now().UnixMilli()
+		q := db.NewQueue(d, nil)
+
+		if _, err := r.Channels.Save(ctx, db.Channel{
+			ID: "ch1", Name: "ch1", Type: "telegram", EncryptedConfig: "v1.x", Enabled: true, CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Feeds.Save(ctx, db.Feed{
+			ID: "f_custom", URL: "https://custom.example/rss", Title: "c", NotificationLimit: 10,
+			Enabled: true, IntervalSeconds: 600, CustomInterval: true, NextFetchAt: now + 600_000, CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Feeds.Save(ctx, db.Feed{
+			ID: "f_default", URL: "https://default.example/rss", Title: "d", NotificationLimit: 10,
+			Enabled: true, IntervalSeconds: 1800, CustomInterval: false, NextFetchAt: now + 1_800_000, CreatedAt: now, UpdatedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Subscriptions.Add(ctx, db.Subscription{FeedID: "f_custom", ChannelID: "ch1"}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Simulate item inserted before crash: trigger populates notification_outbox.
+		if _, err := r.Items.Insert(ctx, db.FeedItem{
+			ID: "orphan-item", FeedID: "f_custom", Fingerprint: "orphan", Title: "待恢复", Notify: true, CreatedAt: now,
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+
+		// Recover drains outbox, creates delivery + send_notification job, and syncs non-custom feed interval.
+		if err := q.Recover(ctx, db.FeedScanOptions{FetchIntervalSeconds: new(3600)}); err != nil {
+			t.Fatal(err)
+		}
+
+		fCustom, _ := r.Feeds.Get(ctx, "f_custom")
+		fDefault, _ := r.Feeds.Get(ctx, "f_default")
+		if fCustom.IntervalSeconds != 600 || !fCustom.CustomInterval {
+			t.Fatalf("custom interval feed should not be synced: %+v", fCustom)
+		}
+		if fDefault.IntervalSeconds != 3600 || fDefault.CustomInterval || fDefault.NextFetchAt != now+3_600_000 {
+			t.Fatalf("default interval feed should sync to 3600s: %+v", fDefault)
+		}
+
+		deliveries, _ := r.Deliveries.List(ctx, "", 50, 0)
+		if len(deliveries) != 1 || deliveries[0].ItemID == nil || *deliveries[0].ItemID != "orphan-item" {
+			t.Fatalf("expected 1 delivery recovered from outbox, got %+v", deliveries)
+		}
+
+		// Verify Consume triggers real 20s background lease renewal cleanly and completes the delivery.
+		ran := false
+		ok, err := q.Consume(ctx, func(c context.Context, claim *db.ClaimedJob, repos *db.Repositories, jq db.JobQueue, assertActive func(context.Context) error) error {
+			ran = true
+			var initialLockedUntil int64
+			if err := d.SQLDB().QueryRowContext(c, "SELECT locked_until FROM jobs WHERE id = ?", claim.ID).Scan(&initialLockedUntil); err != nil {
+				return err
+			}
+			synctest.Sleep(25 * time.Second)
+			var renewedLockedUntil int64
+			if err := d.SQLDB().QueryRowContext(c, "SELECT locked_until FROM jobs WHERE id = ?", claim.ID).Scan(&renewedLockedUntil); err != nil {
+				return err
+			}
+			if renewedLockedUntil <= initialLockedUntil {
+				t.Errorf("expected lease renewal to extend locked_until (%d -> %d)", initialLockedUntil, renewedLockedUntil)
+			}
+			if err := assertActive(c); err != nil {
+				return err
+			}
+			if claim.Job.Type == db.JobTypeSendNotification {
+				ts := time.Now().UnixMilli()
+				return repos.Deliveries.Update(c, claim.Job.DeliveryID, db.DeliveryUpdatePatch{
+					Status:    db.Some(db.DeliveryStatusSent),
+					SentAt:    db.Some(new(ts)),
+					UpdatedAt: db.Some(ts),
+				})
+			}
+			return nil
+		})
+		if err != nil || !ok || !ran {
+			t.Fatalf("expected Consume to run handler cleanly, ok=%v ran=%v err=%v", ok, ran, err)
+		}
+
+		// Verify scanFeeds=false skips due feeds.
+		if _, err := r.Feeds.Edit(ctx, "f_custom", db.FeedEditPatch{NextFetchAt: new(time.Now().UnixMilli())}); err != nil {
+			t.Fatal(err)
+		}
+		if err := q.Recover(ctx, db.FeedScanOptions{ScanFeeds: new(false)}); err != nil {
+			t.Fatal(err)
+		}
+		if c, _ := q.Claim(ctx); c != nil {
+			t.Fatalf("expected no fetch_feed job when scanFeeds=false, got %+v", c)
+		}
 	})
-	if err != nil || !ok || !ran {
-		t.Fatalf("expected Consume to run handler cleanly, ok=%v ran=%v err=%v", ok, ran, err)
-	}
-
-	// Verify scanFeeds=false skips due feeds.
-	if _, err := r.Feeds.Edit(ctx, "f_custom", db.FeedEditPatch{NextFetchAt: int64Ptr(now)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := q.Recover(ctx, db.FeedScanOptions{ScanFeeds: boolPtr(false)}); err != nil {
-		t.Fatal(err)
-	}
-	if c, _ := q.Claim(ctx); c != nil {
-		t.Fatalf("expected no fetch_feed job when scanFeeds=false, got %+v", c)
-	}
 }
 
 func TestOnlineBackupAndRestore(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "pushrss.db")
 	snapPath := filepath.Join(dir, "snapshot.db")

@@ -9,7 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	_ "modernc.org/sqlite"
@@ -93,7 +93,7 @@ func EmbeddedMigrations() ([]Migration, error) {
 			names = append(names, entry.Name())
 		}
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	migrations := make([]Migration, 0, len(names))
 	for _, name := range names {
 		data, err := migrationsFS.ReadFile("migrations/" + name)

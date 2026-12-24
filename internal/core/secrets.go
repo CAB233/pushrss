@@ -38,7 +38,7 @@ func NewSecretStore(masterKey string) (*AESGCMStore, error) {
 	if err != nil || len(raw) != secretKeyBytes {
 		return nil, errors.New("PUSHRSS_MASTER_KEY 必须为 32 字节随机密钥的 Base64 编码")
 	}
-	defer zeroBytes(raw)
+	defer clear(raw)
 
 	block, err := aes.NewCipher(raw)
 	if err != nil {
@@ -103,10 +103,4 @@ func decodeStrictStdBase64(value string) ([]byte, error) {
 		return nil, errors.New("编码无效")
 	}
 	return raw, nil
-}
-
-func zeroBytes(b []byte) {
-	for i := range b {
-		b[i] = 0
-	}
 }

@@ -2,6 +2,7 @@ package notifier
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf16"
@@ -55,16 +57,14 @@ type DeliveryResult struct {
 	OK                bool   `json:"ok"`
 	ExternalMessageID string `json:"externalMessageId,omitempty"`
 	Error             string `json:"error,omitempty"`
-	Retryable         bool   `json:"retryable,omitempty"`
+	Retryable         bool   `json:"retryable,omitzero"`
 	Outcome           string `json:"outcome,omitempty"`
 	RetryAfterSeconds *int   `json:"retryAfterSeconds,omitempty"`
 }
 
 // Failure constructs a non-OK DeliveryResult.
 func Failure(errMsg string, retryable bool, outcome string, retryAfterSeconds *int) DeliveryResult {
-	if outcome == "" {
-		outcome = OutcomeRejected
-	}
+	outcome = cmp.Or(outcome, OutcomeRejected)
 	return DeliveryResult{
 		OK:                false,
 		Error:             errMsg,
@@ -261,10 +261,7 @@ type Registry struct {
 
 // NewRegistry creates a notifier Registry with the given options.
 func NewRegistry(opts Options) (*Registry, error) {
-	timeout := opts.Timeout
-	if timeout == 0 {
-		timeout = DefaultTimeout
-	}
+	timeout := cmp.Or(opts.Timeout, DefaultTimeout)
 	if timeout < 0 {
 		return nil, errors.New("通知超时参数无效")
 	}
@@ -295,10 +292,14 @@ func NewRegistry(opts Options) (*Registry, error) {
 	}, nil
 }
 
-// DefaultRegistry creates a Registry with default timeout and HTTP transport.
-func DefaultRegistry() *Registry {
+var defaultRegistry = sync.OnceValue(func() *Registry {
 	reg, _ := NewRegistry(Options{})
 	return reg
+})
+
+// DefaultRegistry returns a shared Registry with default timeout and HTTP transport.
+func DefaultRegistry() *Registry {
+	return defaultRegistry()
 }
 
 // Map returns a map of ChannelType -> Notifier for all built-in channels.
@@ -621,8 +622,8 @@ func isTimeoutError(err error) bool {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
-	var netErr net.Error
-	return errors.As(err, &netErr) && netErr.Timeout()
+	netErr, ok := errors.AsType[net.Error](err)
+	return ok && netErr.Timeout()
 }
 
 // diagnoseError extracts a fixed error name and safe POSIX errno code without
@@ -633,8 +634,7 @@ func diagnoseError(err error, timedOut bool) (name string, code string) {
 	} else {
 		name = "Error"
 	}
-	var errno syscall.Errno
-	if errors.As(err, &errno) {
+	if errno, ok := errors.AsType[syscall.Errno](err); ok {
 		c := errnoCodeName(errno)
 		if safeErrCodeRe.MatchString(c) {
 			code = c

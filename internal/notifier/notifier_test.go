@@ -1,7 +1,6 @@
 package notifier_test
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -9,7 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
+	"testing/synctest"
 	"unicode/utf16"
 
 	"pushrss/internal/notifier"
@@ -128,7 +127,7 @@ func TestValidateConfig(t *testing.T) {
 }
 
 func TestNotifierProtocolContract(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	tgConfig := map[string]any{"botToken": "1:test", "chatId": "@test"}
 	msg := notifier.NotificationMessage{Title: "a_*<>&", Body: "内容"}
 
@@ -258,18 +257,22 @@ func TestNotifierProtocolContract(t *testing.T) {
 	}
 
 	// Timeout -> unknown.
-	timeoutReg, _ := notifier.NewRegistry(notifier.Options{
-		Timeout: 10 * time.Millisecond,
-		Client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			<-r.Context().Done()
-			return nil, r.Context().Err()
-		})},
-		Log: func(string, string, string, string) {},
+	t.Run("timeout", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			timeoutReg, _ := notifier.NewRegistry(notifier.Options{
+				Timeout: notifier.DefaultTimeout,
+				Client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					<-r.Context().Done()
+					return nil, r.Context().Err()
+				})},
+				Log: func(string, string, string, string) {},
+			})
+			toRes := timeoutReg.Send(t.Context(), "telegram", tgConfig, msg)
+			if toRes.OK || toRes.Outcome != notifier.OutcomeUnknown || toRes.Retryable || toRes.Error != "通知请求超时，发送结果未知" {
+				t.Fatalf("unexpected timeout result: %+v", toRes)
+			}
+		})
 	})
-	toRes := timeoutReg.Send(ctx, "telegram", tgConfig, msg)
-	if toRes.OK || toRes.Outcome != notifier.OutcomeUnknown || toRes.Retryable || toRes.Error != "通知请求超时，发送结果未知" {
-		t.Fatalf("unexpected timeout result: %+v", toRes)
-	}
 
 	// Redirect -> manual (not followed), unknown outcome.
 	redirectReg, _ := notifier.NewRegistry(notifier.Options{
@@ -330,5 +333,18 @@ func TestTruncateUTF16SurrogateSafety(t *testing.T) {
 	got2 := notifier.TruncateUTF16(input2, 4000)
 	if len(utf16.Encode([]rune(got2))) != 4000 || !strings.HasSuffix(got2, "😀") {
 		t.Fatalf("expected emoji preserved at exact boundary 4000")
+	}
+}
+
+func TestDefaultRegistryCachedAndDeliveryResultJSON(t *testing.T) {
+	if notifier.DefaultRegistry() != notifier.DefaultRegistry() {
+		t.Fatal("expected DefaultRegistry() to return cached singleton")
+	}
+	b, err := json.Marshal(notifier.DeliveryResult{OK: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "retryable") {
+		t.Fatalf("expected retryable=false to be omitted via omitzero, got %s", b)
 	}
 }

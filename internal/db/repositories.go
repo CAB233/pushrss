@@ -1,6 +1,7 @@
 package db
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -117,10 +118,10 @@ func (r *LogsRepo) List(ctx context.Context) ([]DeliveryLogRow, error) {
 		for rows.Next() {
 			var (
 				row      DeliveryLogRow
-				itemID   sql.NullString
-				itemLink sql.NullString
+				itemID   sql.Null[string]
+				itemLink sql.Null[string]
 				status   string
-				lastErr  sql.NullString
+				lastErr  sql.Null[string]
 			)
 			if err := rows.Scan(
 				&row.ID,
@@ -137,8 +138,8 @@ func (r *LogsRepo) List(ctx context.Context) ([]DeliveryLogRow, error) {
 			); err != nil {
 				return err
 			}
-			row.ItemLink = nullStrPtr(itemLink)
-			row.Error = nullStrPtr(lastErr)
+			row.ItemLink = nullPtr(itemLink)
+			row.Error = nullPtr(lastErr)
 			row.OK = status == DeliveryStatusSent
 			row.Retryable = status == DeliveryStatusFailed && itemID.Valid
 			out = append(out, row)
@@ -194,10 +195,10 @@ func (r *DashboardRepo) Feeds(ctx context.Context) ([]FeedWithDetails, error) {
 				excludeJSON     string
 				enabledInt      int
 				customInt       int
-				lastFetchedAt   sql.NullInt64
-				etag            sql.NullString
-				lastModified    sql.NullString
-				lastError       sql.NullString
+				lastFetchedAt   sql.Null[int64]
+				etag            sql.Null[string]
+				lastModified    sql.Null[string]
+				lastError       sql.Null[string]
 				channelIDsJSON  string
 				latestItemsJSON string
 			)
@@ -211,10 +212,10 @@ func (r *DashboardRepo) Feeds(ctx context.Context) ([]FeedWithDetails, error) {
 			}
 			row.Enabled = enabledInt != 0
 			row.CustomInterval = customInt != 0
-			row.LastFetchedAt = nullInt64Ptr(lastFetchedAt)
-			row.ETag = nullStrPtr(etag)
-			row.LastModified = nullStrPtr(lastModified)
-			row.LastError = nullStrPtr(lastError)
+			row.LastFetchedAt = nullPtr(lastFetchedAt)
+			row.ETag = nullPtr(etag)
+			row.LastModified = nullPtr(lastModified)
+			row.LastError = nullPtr(lastError)
 			row.Keywords = unmarshalStringSlice(keywordsJSON)
 			row.ExcludeKeywords = unmarshalStringSlice(excludeJSON)
 			row.ChannelIDs = unmarshalStringSlice(channelIDsJSON)
@@ -253,7 +254,7 @@ func (r *DashboardRepo) Channels(ctx context.Context) ([]ChannelWithStats, error
 			var (
 				row            ChannelWithStats
 				enabledInt     int
-				lastDeliveryAt sql.NullInt64
+				lastDeliveryAt sql.Null[int64]
 			)
 			if err := rows.Scan(
 				&row.ID, &row.Name, &row.Type, &row.EncryptedConfig, &enabledInt, &row.CreatedAt, &row.UpdatedAt,
@@ -262,7 +263,7 @@ func (r *DashboardRepo) Channels(ctx context.Context) ([]ChannelWithStats, error
 				return err
 			}
 			row.Enabled = enabledInt != 0
-			row.LastDeliveryAt = nullInt64Ptr(lastDeliveryAt)
+			row.LastDeliveryAt = nullPtr(lastDeliveryAt)
 			out = append(out, row)
 		}
 		return rows.Err()
@@ -285,10 +286,10 @@ func scanFeed(scanner interface{ Scan(...any) error }) (Feed, error) {
 		excludeJSON   string
 		enabledInt    int
 		customInt     int
-		lastFetchedAt sql.NullInt64
-		etag          sql.NullString
-		lastModified  sql.NullString
-		lastError     sql.NullString
+		lastFetchedAt sql.Null[int64]
+		etag          sql.Null[string]
+		lastModified  sql.Null[string]
+		lastError     sql.Null[string]
 	)
 	err := scanner.Scan(
 		&f.ID, &f.URL, &f.Title, &f.Category, &keywordsJSON, &excludeJSON, &f.NotificationLimit,
@@ -300,10 +301,10 @@ func scanFeed(scanner interface{ Scan(...any) error }) (Feed, error) {
 	}
 	f.Enabled = enabledInt != 0
 	f.CustomInterval = customInt != 0
-	f.LastFetchedAt = nullInt64Ptr(lastFetchedAt)
-	f.ETag = nullStrPtr(etag)
-	f.LastModified = nullStrPtr(lastModified)
-	f.LastError = nullStrPtr(lastError)
+	f.LastFetchedAt = nullPtr(lastFetchedAt)
+	f.ETag = nullPtr(etag)
+	f.LastModified = nullPtr(lastModified)
+	f.LastError = nullPtr(lastError)
 	f.Keywords = unmarshalStringSlice(keywordsJSON)
 	f.ExcludeKeywords = unmarshalStringSlice(excludeJSON)
 	return f, nil
@@ -414,7 +415,7 @@ func (r *FeedsRepo) UpdateFetch(ctx context.Context, id string, patch FeedFetchP
 	}
 	if patch.LastFetchedAt.Set {
 		sets = append(sets, "last_fetched_at = ?")
-		args = append(args, ptrInt64Arg(patch.LastFetchedAt.Value))
+		args = append(args, ptrArg(patch.LastFetchedAt.Value))
 	}
 	if patch.NextFetchAt.Set {
 		if patch.UpdatedAt.Set {
@@ -427,11 +428,11 @@ func (r *FeedsRepo) UpdateFetch(ctx context.Context, id string, patch FeedFetchP
 	}
 	if patch.ETag.Set {
 		sets = append(sets, "etag = ?")
-		args = append(args, ptrStrArg(patch.ETag.Value))
+		args = append(args, ptrArg(patch.ETag.Value))
 	}
 	if patch.LastModified.Set {
 		sets = append(sets, "last_modified = ?")
-		args = append(args, ptrStrArg(patch.LastModified.Value))
+		args = append(args, ptrArg(patch.LastModified.Value))
 	}
 	if patch.FailureCount.Set {
 		sets = append(sets, "failure_count = ?")
@@ -439,7 +440,7 @@ func (r *FeedsRepo) UpdateFetch(ctx context.Context, id string, patch FeedFetchP
 	}
 	if patch.LastError.Set {
 		sets = append(sets, "last_error = ?")
-		args = append(args, ptrStrArg(patch.LastError.Value))
+		args = append(args, ptrArg(patch.LastError.Value))
 	}
 	if patch.UpdatedAt.Set {
 		sets = append(sets, "updated_at = ?")
@@ -466,10 +467,7 @@ func (r *FeedsRepo) UpdateFetch(ctx context.Context, id string, patch FeedFetchP
 
 // Save upserts a feed by ID while preserving created_at on conflict.
 func (r *FeedsRepo) Save(ctx context.Context, value Feed) (Feed, error) {
-	category := value.Category
-	if category == "" {
-		category = "未分类"
-	}
+	category := cmp.Or(value.Category, "未分类")
 	var out Feed
 	err := r.run(ctx, func(q sqlQuerier) error {
 		f, err := scanFeed(q.QueryRowContext(
@@ -509,12 +507,12 @@ func (r *FeedsRepo) Save(ctx context.Context, value Feed) (Feed, error) {
 			boolToInt(value.Enabled),
 			value.IntervalSeconds,
 			boolToInt(value.CustomInterval),
-			ptrInt64Arg(value.LastFetchedAt),
+			ptrArg(value.LastFetchedAt),
 			value.NextFetchAt,
-			ptrStrArg(value.ETag),
-			ptrStrArg(value.LastModified),
+			ptrArg(value.ETag),
+			ptrArg(value.LastModified),
 			value.FailureCount,
-			ptrStrArg(value.LastError),
+			ptrArg(value.LastError),
 			value.CreatedAt,
 			value.UpdatedAt,
 		))
@@ -627,12 +625,12 @@ const itemColumns = `id, feed_id, fingerprint, guid, title, link, content, summa
 func scanItem(scanner interface{ Scan(...any) error }) (FeedItem, error) {
 	var (
 		item        FeedItem
-		guid        sql.NullString
-		link        sql.NullString
-		content     sql.NullString
-		summary     sql.NullString
-		author      sql.NullString
-		publishedAt sql.NullInt64
+		guid        sql.Null[string]
+		link        sql.Null[string]
+		content     sql.Null[string]
+		summary     sql.Null[string]
+		author      sql.Null[string]
+		publishedAt sql.Null[int64]
 		notifyInt   int
 	)
 	err := scanner.Scan(
@@ -642,12 +640,12 @@ func scanItem(scanner interface{ Scan(...any) error }) (FeedItem, error) {
 	if err != nil {
 		return FeedItem{}, err
 	}
-	item.GUID = nullStrPtr(guid)
-	item.Link = nullStrPtr(link)
-	item.Content = nullStrPtr(content)
-	item.Summary = nullStrPtr(summary)
-	item.Author = nullStrPtr(author)
-	item.PublishedAt = nullInt64Ptr(publishedAt)
+	item.GUID = nullPtr(guid)
+	item.Link = nullPtr(link)
+	item.Content = nullPtr(content)
+	item.Summary = nullPtr(summary)
+	item.Author = nullPtr(author)
+	item.PublishedAt = nullPtr(publishedAt)
 	item.Notify = notifyInt != 0
 	return item, nil
 }
@@ -701,9 +699,9 @@ func (r *ItemsRepo) Insert(ctx context.Context, value FeedItem, expectedURL *str
 				 FROM feeds WHERE id = ? AND url = ?
 				 ON CONFLICT(feed_id, fingerprint) DO NOTHING
 				 RETURNING `+itemColumns,
-				value.ID, value.FeedID, value.Fingerprint, ptrStrArg(value.GUID), value.Title,
-				ptrStrArg(value.Link), ptrStrArg(value.Content), ptrStrArg(value.Summary),
-				ptrStrArg(value.Author), ptrInt64Arg(value.PublishedAt), boolToInt(value.Notify), value.CreatedAt,
+				value.ID, value.FeedID, value.Fingerprint, ptrArg(value.GUID), value.Title,
+				ptrArg(value.Link), ptrArg(value.Content), ptrArg(value.Summary),
+				ptrArg(value.Author), ptrArg(value.PublishedAt), boolToInt(value.Notify), value.CreatedAt,
 				value.FeedID, *expectedURL,
 			)
 		} else {
@@ -713,9 +711,9 @@ func (r *ItemsRepo) Insert(ctx context.Context, value FeedItem, expectedURL *str
 				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				 ON CONFLICT(feed_id, fingerprint) DO NOTHING
 				 RETURNING `+itemColumns,
-				value.ID, value.FeedID, value.Fingerprint, ptrStrArg(value.GUID), value.Title,
-				ptrStrArg(value.Link), ptrStrArg(value.Content), ptrStrArg(value.Summary),
-				ptrStrArg(value.Author), ptrInt64Arg(value.PublishedAt), boolToInt(value.Notify), value.CreatedAt,
+				value.ID, value.FeedID, value.Fingerprint, ptrArg(value.GUID), value.Title,
+				ptrArg(value.Link), ptrArg(value.Content), ptrArg(value.Summary),
+				ptrArg(value.Author), ptrArg(value.PublishedAt), boolToInt(value.Notify), value.CreatedAt,
 			)
 		}
 		item, err := scanItem(row)
@@ -797,7 +795,7 @@ func (r *ChannelsRepo) RecordTest(ctx context.Context, channelID string, at int6
 			ctx,
 			`INSERT INTO deliveries (id, item_id, channel_id, status, attempts, last_error, log_visible, sent_at, created_at, updated_at)
 			 VALUES (?, NULL, ?, ?, 1, ?, 1, ?, ?, ?)`,
-			NewUUID(), channelID, status, ptrStrArg(testError), sentAt, at, at,
+			NewUUID(), channelID, status, ptrArg(testError), sentAt, at, at,
 		)
 		return err
 	})
@@ -807,7 +805,7 @@ func (r *ChannelsRepo) RecordTest(ctx context.Context, channelID string, at int6
 func (r *ChannelsRepo) Stats(ctx context.Context, channelID string) (ChannelStats, error) {
 	var stats ChannelStats
 	err := r.run(ctx, func(q sqlQuerier) error {
-		var lastDelivery sql.NullInt64
+		var lastDelivery sql.Null[int64]
 		err := q.QueryRowContext(
 			ctx,
 			`SELECT
@@ -818,7 +816,7 @@ func (r *ChannelsRepo) Stats(ctx context.Context, channelID string) (ChannelStat
 		if err != nil {
 			return err
 		}
-		stats.LastDeliveryAt = nullInt64Ptr(lastDelivery)
+		stats.LastDeliveryAt = nullPtr(lastDelivery)
 		return nil
 	})
 	return stats, err
@@ -993,12 +991,12 @@ const deliveryColumns = `id, item_id, channel_id, status, attempts, last_error, 
 func scanDelivery(scanner interface{ Scan(...any) error }) (Delivery, error) {
 	var (
 		d             Delivery
-		itemID        sql.NullString
-		lastError     sql.NullString
-		extMsgID      sql.NullString
+		itemID        sql.Null[string]
+		lastError     sql.Null[string]
+		extMsgID      sql.Null[string]
 		logVisibleInt int
-		sentAt        sql.NullInt64
-		nextAttemptAt sql.NullInt64
+		sentAt        sql.Null[int64]
+		nextAttemptAt sql.Null[int64]
 	)
 	err := scanner.Scan(
 		&d.ID, &itemID, &d.ChannelID, &d.Status, &d.Attempts, &lastError,
@@ -1007,12 +1005,12 @@ func scanDelivery(scanner interface{ Scan(...any) error }) (Delivery, error) {
 	if err != nil {
 		return Delivery{}, err
 	}
-	d.ItemID = nullStrPtr(itemID)
-	d.LastError = nullStrPtr(lastError)
-	d.ExternalMessageID = nullStrPtr(extMsgID)
+	d.ItemID = nullPtr(itemID)
+	d.LastError = nullPtr(lastError)
+	d.ExternalMessageID = nullPtr(extMsgID)
 	d.LogVisible = logVisibleInt != 0
-	d.SentAt = nullInt64Ptr(sentAt)
-	d.NextAttemptAt = nullInt64Ptr(nextAttemptAt)
+	d.SentAt = nullPtr(sentAt)
+	d.NextAttemptAt = nullPtr(nextAttemptAt)
 	return d, nil
 }
 
@@ -1108,10 +1106,7 @@ func (r *DeliveriesRepo) Retry(ctx context.Context, id string, now int64) (*Deli
 
 // Insert inserts a delivery ignoring duplicates on (item_id, channel_id). Returns (nil, nil) on conflict.
 func (r *DeliveriesRepo) Insert(ctx context.Context, value Delivery) (*Delivery, error) {
-	status := value.Status
-	if status == "" {
-		status = DeliveryStatusPending
-	}
+	status := cmp.Or(value.Status, DeliveryStatusPending)
 	var out *Delivery
 	err := r.run(ctx, func(q sqlQuerier) error {
 		d, err := scanDelivery(q.QueryRowContext(
@@ -1120,9 +1115,9 @@ func (r *DeliveriesRepo) Insert(ctx context.Context, value Delivery) (*Delivery,
 			 VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
 			 ON CONFLICT(item_id, channel_id) DO NOTHING
 			 RETURNING `+deliveryColumns,
-			value.ID, ptrStrArg(value.ItemID), value.ChannelID, status, value.Attempts,
-			ptrStrArg(value.LastError), ptrStrArg(value.ExternalMessageID),
-			ptrInt64Arg(value.SentAt), ptrInt64Arg(value.NextAttemptAt),
+			value.ID, ptrArg(value.ItemID), value.ChannelID, status, value.Attempts,
+			ptrArg(value.LastError), ptrArg(value.ExternalMessageID),
+			ptrArg(value.SentAt), ptrArg(value.NextAttemptAt),
 			value.CreatedAt, value.UpdatedAt,
 		))
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1173,19 +1168,19 @@ func (r *DeliveriesRepo) Update(ctx context.Context, id string, patch DeliveryUp
 	}
 	if patch.LastError.Set {
 		sets = append(sets, "last_error = ?")
-		args = append(args, ptrStrArg(patch.LastError.Value))
+		args = append(args, ptrArg(patch.LastError.Value))
 	}
 	if patch.ExternalMessageID.Set {
 		sets = append(sets, "external_message_id = ?")
-		args = append(args, ptrStrArg(patch.ExternalMessageID.Value))
+		args = append(args, ptrArg(patch.ExternalMessageID.Value))
 	}
 	if patch.SentAt.Set {
 		sets = append(sets, "sent_at = ?")
-		args = append(args, ptrInt64Arg(patch.SentAt.Value))
+		args = append(args, ptrArg(patch.SentAt.Value))
 	}
 	if patch.NextAttemptAt.Set {
 		sets = append(sets, "next_attempt_at = ?")
-		args = append(args, ptrInt64Arg(patch.NextAttemptAt.Value))
+		args = append(args, ptrArg(patch.NextAttemptAt.Value))
 	}
 	if patch.UpdatedAt.Set {
 		sets = append(sets, "updated_at = ?")
@@ -1212,34 +1207,18 @@ func boolToInt(b bool) int {
 	return 0
 }
 
-func ptrStrArg(p *string) any {
+func ptrArg[T any](p *T) any {
 	if p == nil {
 		return nil
 	}
 	return *p
 }
 
-func ptrInt64Arg(p *int64) any {
-	if p == nil {
+func nullPtr[T any](n sql.Null[T]) *T {
+	if !n.Valid {
 		return nil
 	}
-	return *p
-}
-
-func nullStrPtr(ns sql.NullString) *string {
-	if !ns.Valid {
-		return nil
-	}
-	v := ns.String
-	return &v
-}
-
-func nullInt64Ptr(ni sql.NullInt64) *int64 {
-	if !ni.Valid {
-		return nil
-	}
-	v := ni.Int64
-	return &v
+	return new(n.V)
 }
 
 func marshalStringSlice(s []string) string {
