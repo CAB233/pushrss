@@ -16,7 +16,7 @@
     "lucide-react": "1.48.0",
     "radix-ui": "1.6.7",
     "react": "19.2.0",
-    "react-dom": "19.2.0",
+    "react-dom": "19.3.1",
     "react-i18next": "17.0.15",
     "sonner": "2.0.8",
     "swr": "2.5.1",
@@ -28,7 +28,7 @@
     "@tailwindcss/vite": "4.3.3",
     "@types/node": "26.6.12",
     "@types/react": "19.2.0",
-    "@types/react-dom": "19.2.0",
+    "@types/react-dom": "19.3.0",
     "tailwindcss": "4.3.3",
     "typescript": "7.0.2",
     "vite": "8.3.0"
