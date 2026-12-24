@@ -1,16 +1,17 @@
 {
   "skills": {
-    "frontend-design": {
-      "computedHash": "83485963700bcf11d5bf78118facb301676b69d918fee2e45a95e7f1a2840f6c",
-      "skillPath": "skills/frontend-design/SKILL.md",
-      "source": "anthropics/skills",
+    "golang-modernize": {
+      "commit": "545e9d9aaf00df6a5ac8ff6c7bb3f977a6621bbf",
+      "computedHash": "f2759e23978fdc4255cd97390ed6e8e72bcf129af889d4f99e0443abd042fe33",
+      "skillPath": "skills/golang-modernize/SKILL.md",
+      "source": "samber/cc-skills-golang",
       "sourceType": "github"
     },
-    "multi-stage-dockerfile": {
-      "commit": "43a11657b19afaa96568f4736a14f80583b8f583",
-      "computedHash": "c74ad7dbfdc563e9a95308b7ff812882fa79872a097a2950c4f8346c815bdab6",
-      "skillPath": "skills/multi-stage-dockerfile/SKILL.md",
-      "source": "github/awesome-copilot",
+    "modern-web-guidance": {
+      "commit": "f86bda736bdb4cf7391e097b74adb0c2c8b700d0",
+      "computedHash": "cea4e1fd92b904de76fde0c8509b57ee371872d132aedcf67ba343579371d5f9",
+      "skillPath": "skills/modern-web-guidance/SKILL.md",
+      "source": "GoogleChrome/modern-web-guidance",
       "sourceType": "github"
     },
     "shadcn": {
