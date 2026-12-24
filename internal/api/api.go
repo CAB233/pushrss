@@ -109,7 +109,15 @@ func NewHandler(services *Services) http.Handler {
 	return root
 }
 
+func setAPISecurityHeaders(h http.Header) {
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	h.Set("X-Frame-Options", "DENY")
+}
+
 func (s *server) serveAPI(w http.ResponseWriter, r *http.Request) {
+	setAPISecurityHeaders(w.Header())
 	w.Header().Set("Cache-Control", "no-store")
 
 	if r.URL.Path == "/api/session" {
@@ -179,5 +187,6 @@ func (s *server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, clearSessionCookie())
+	w.Header().Set("Clear-Site-Data", `"cookies", "cache"`)
 	w.WriteHeader(http.StatusNoContent)
 }

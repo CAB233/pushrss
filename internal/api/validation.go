@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -45,9 +46,8 @@ func readJSONBody(r *http.Request, allowedKeys []string, maxBytes int64) (map[st
 	if maxBytes <= 0 {
 		maxBytes = defaultMaxBodyBytes
 	}
-	ct := r.Header.Get("Content-Type")
-	mediaType := strings.TrimSpace(strings.Split(ct, ";")[0])
-	if !strings.EqualFold(mediaType, "application/json") {
+	mediaType, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";")
+	if !strings.EqualFold(strings.TrimSpace(mediaType), "application/json") {
 		return nil, &APIError{Status: http.StatusUnsupportedMediaType, Code: "JSON_REQUIRED", Message: "请使用 application/json"}
 	}
 	if r.Body == nil {
@@ -76,7 +76,7 @@ func readJSONBody(r *http.Request, allowedKeys []string, maxBytes int64) (map[st
 	}
 	// Ensure no trailing tokens after the JSON object.
 	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		return nil, errInvalidInput()
 	}
 	obj, ok := parsed.(map[string]any)
@@ -84,12 +84,8 @@ func readJSONBody(r *http.Request, allowedKeys []string, maxBytes int64) (map[st
 		return nil, errInvalidInput()
 	}
 
-	allowed := make(map[string]struct{}, len(allowedKeys))
-	for _, k := range allowedKeys {
-		allowed[k] = struct{}{}
-	}
 	for k := range obj {
-		if _, ok := allowed[k]; !ok {
+		if !slices.Contains(allowedKeys, k) {
 			return nil, errInvalidInput()
 		}
 	}
@@ -219,8 +215,7 @@ func parseIntervalMinutes(val any) (*int, error) {
 	if !ok || n < 1 || n > 10080 {
 		return nil, &APIError{Status: http.StatusBadRequest, Code: "INVALID_INPUT", Message: "抓取周期须为 1–10080 的整数分钟"}
 	}
-	v := int(n)
-	return &v, nil
+	return new(int(n)), nil
 }
 
 func parseTelegramThreadID(present bool, val any, fallback *int64) (*int64, error) {
@@ -355,8 +350,7 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 }
 
 func writeAPIError(w http.ResponseWriter, err error) {
-	var apiErr *APIError
-	if errors.As(err, &apiErr) {
+	if apiErr, ok := errors.AsType[*APIError](err); ok {
 		writeJSON(w, apiErr.Status, map[string]any{
 			"error": map[string]string{
 				"code":    apiErr.Code,

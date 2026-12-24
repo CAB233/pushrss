@@ -1,13 +1,14 @@
 package web
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
 	"path"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -51,15 +52,17 @@ func NewEmbeddedHandler() (http.Handler, error) {
 
 // NewDirHandler creates a static asset handler backed by an external directory on disk.
 func NewDirHandler(directory string) (http.Handler, error) {
-	realRoot, err := filepath.EvalSymlinks(directory)
+	root, err := os.OpenRoot(directory)
 	if err != nil {
 		return nil, fmt.Errorf("前端构建目录无效：%s: %w", directory, err)
 	}
-	info, err := os.Stat(realRoot)
-	if err != nil || !info.IsDir() {
-		return nil, fmt.Errorf("前端构建目录无效：%s", directory)
+	h, err := NewFSHandler(root.FS())
+	if err != nil {
+		_ = root.Close()
+		return nil, err
 	}
-	return NewFSHandler(os.DirFS(realRoot))
+	h.(*assetHandler).closer = root
+	return h, nil
 }
 
 // NewFSHandler creates a static asset handler backed by any fs.FS containing index.html.
@@ -88,10 +91,30 @@ func Combine(apiHandler, assetHandler http.Handler) http.Handler {
 }
 
 type assetHandler struct {
-	fsys fs.FS
+	fsys   fs.FS
+	closer io.Closer
+}
+
+// Close releases any underlying directory handle owned by the handler.
+func (h *assetHandler) Close() error {
+	if h.closer != nil {
+		return h.closer.Close()
+	}
+	return nil
+}
+
+func setStaticSecurityHeaders(h http.Header) {
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	h.Set("Cross-Origin-Opener-Policy", "same-origin")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Permissions-Policy", "camera=(), geolocation=(), microphone=()")
 }
 
 func (h *assetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	setStaticSecurityHeaders(w.Header())
+
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		w.WriteHeader(http.StatusMethodNotAllowed)
@@ -103,7 +126,7 @@ func (h *assetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	for _, seg := range strings.Split(rawPath, "/") {
+	for seg := range strings.SplitSeq(rawPath, "/") {
 		if seg == ".." {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -136,13 +159,10 @@ func (h *assetHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ext := strings.ToLower(path.Ext(target))
-	ct, ok := contentTypes[ext]
-	if !ok {
-		ct = "application/octet-stream"
-	}
-	cacheControl := "public, max-age=31536000, immutable"
-	if target == "index.html" {
-		cacheControl = "no-cache"
+	ct := cmp.Or(contentTypes[ext], "application/octet-stream")
+	cacheControl := "no-cache"
+	if strings.HasPrefix(target, "assets/") {
+		cacheControl = "public, max-age=31536000, immutable"
 	}
 
 	w.Header().Set("Content-Type", ct)

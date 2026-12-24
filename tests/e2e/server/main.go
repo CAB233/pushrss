@@ -160,6 +160,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if closer, ok := assetHandler.(io.Closer); ok {
+		defer closer.Close()
+	}
 	appHandler := web.Combine(apiHandler, assetHandler)
 
 	notifServices := &core.NotificationServices{

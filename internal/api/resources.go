@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,8 +24,7 @@ func formatISOPtr(ms *int64) *string {
 	if ms == nil {
 		return nil
 	}
-	s := formatISO(*ms)
-	return &s
+	return new(formatISO(*ms))
 }
 
 func formatISO(ms int64) string {
@@ -215,10 +215,7 @@ func (s *server) buildPublicFeed(ctx context.Context, feed db.Feed, details *db.
 		}
 	}
 
-	title := feed.Title
-	if title == "" {
-		title = "未命名订阅"
-	}
+	title := cmp.Or(feed.Title, "未命名订阅")
 	status := "ok"
 	if feed.LastError != nil && *feed.LastError != "" {
 		status = "error"
@@ -233,10 +230,7 @@ func (s *server) buildPublicFeed(ctx context.Context, feed db.Feed, details *db.
 	if excludeKeywords == nil {
 		excludeKeywords = []string{}
 	}
-	intervalMinutes := int(math.Round(float64(feed.IntervalSeconds) / 60.0))
-	if intervalMinutes < 1 {
-		intervalMinutes = 1
-	}
+	intervalMinutes := max(int(math.Round(float64(feed.IntervalSeconds)/60.0)), 1)
 
 	return publicFeedResponse{
 		ID:                feed.ID,
@@ -546,8 +540,7 @@ func (s *server) handleImportOPML(w http.ResponseWriter, r *http.Request) {
 		checkedURL, err := parseCheckedFeedURL(entry.URL)
 		if err != nil {
 			reason := "订阅地址无效"
-			var apiErr *APIError
-			if errors.As(err, &apiErr) {
+			if apiErr, ok := errors.AsType[*APIError](err); ok {
 				reason = apiErr.Message
 			}
 			failed = append(failed, failedEntry{URL: entry.URL, Reason: reason})
@@ -558,10 +551,7 @@ func (s *server) handleImportOPML(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		ts := s.now()
-		cat := truncateRunesAPI(entry.Category, 500)
-		if cat == "" {
-			cat = "未分类"
-		}
+		cat := cmp.Or(truncateRunesAPI(entry.Category, 500), "未分类")
 		feed, err := s.services.Repos.Feeds.Save(r.Context(), db.Feed{
 			ID:                db.NewUUID(),
 			URL:               checkedURL,
@@ -591,16 +581,13 @@ func (s *server) handleImportOPML(w http.ResponseWriter, r *http.Request) {
 			if err := s.syncBindings(r.Context(), feed.ID, channelIDs); err != nil {
 				return err
 			}
-			enabled := true
-			upd := s.now()
 			if _, err := s.services.Repos.Feeds.Edit(r.Context(), feed.ID, db.FeedEditPatch{
-				Enabled:   &enabled,
-				UpdatedAt: &upd,
+				Enabled:   new(true),
+				UpdatedAt: new(s.now()),
 			}); err != nil {
 				return err
 			}
-			enqAt := s.now()
-			return s.services.Queue.Enqueue(r.Context(), db.Job{Type: db.JobTypeFetchFeed, FeedID: feed.ID}, &enqAt)
+			return s.services.Queue.Enqueue(r.Context(), db.Job{Type: db.JobTypeFetchFeed, FeedID: feed.ID}, new(s.now()))
 		}()
 		if initErr != nil {
 			_ = s.services.Repos.Feeds.Remove(r.Context(), feed.ID)
@@ -638,8 +625,7 @@ func (s *server) handlePreviewFeed(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		msg := "订阅源检测失败，请检查地址与 Feed 格式"
-		var fe *core.FeedError
-		if errors.As(err, &fe) {
+		if fe, ok := errors.AsType[*core.FeedError](err); ok {
 			msg = fe.Message
 		}
 		writeAPIError(w, &APIError{Status: http.StatusUnprocessableEntity, Code: "FEED_PREVIEW_FAILED", Message: msg})
@@ -685,9 +671,7 @@ func (s *server) handleCreateFeed(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, err)
 			return
 		}
-		if c != "" {
-			category = c
-		}
+		category = cmp.Or(c, "未分类")
 	}
 	kws := []string{}
 	if rawKw, exists := body["keywords"]; exists {
@@ -753,11 +737,9 @@ func (s *server) handleCreateFeed(w http.ResponseWriter, r *http.Request) {
 		if err := s.syncBindings(r.Context(), feed.ID, channelIDs); err != nil {
 			return err
 		}
-		enabled := true
-		upd := s.now()
 		_, err := s.services.Repos.Feeds.Edit(r.Context(), feed.ID, db.FeedEditPatch{
-			Enabled:   &enabled,
-			UpdatedAt: &upd,
+			Enabled:   new(true),
+			UpdatedAt: new(s.now()),
 		})
 		return err
 	}(); err != nil {
@@ -808,7 +790,6 @@ func (s *server) handleUpdateFeed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	upd := s.now()
 	patch := db.FeedEditPatch{
 		Title:             &old.Title,
 		Category:          &old.Category,
@@ -816,7 +797,7 @@ func (s *server) handleUpdateFeed(w http.ResponseWriter, r *http.Request) {
 		ExcludeKeywords:   &old.ExcludeKeywords,
 		NotificationLimit: &old.NotificationLimit,
 		Enabled:           &old.Enabled,
-		UpdatedAt:         &upd,
+		UpdatedAt:         new(s.now()),
 	}
 
 	if rawURL, exists := body["url"]; exists {
@@ -841,10 +822,7 @@ func (s *server) handleUpdateFeed(w http.ResponseWriter, r *http.Request) {
 			writeAPIError(w, err)
 			return
 		}
-		if c == "" {
-			c = "未分类"
-		}
-		patch.Category = &c
+		patch.Category = new(cmp.Or(c, "未分类"))
 	}
 	if rawKw, exists := body["keywords"]; exists {
 		kws, err := parseKeywords(rawKw)
@@ -890,10 +868,9 @@ func (s *server) handleUpdateFeed(w http.ResponseWriter, r *http.Request) {
 			nextSec = *nextInt * 60
 			custom = true
 		}
-		nextFetchAt := old.NextFetchAt + int64(nextSec-old.IntervalSeconds)*1000
 		patch.IntervalSeconds = &nextSec
 		patch.CustomInterval = &custom
-		patch.NextFetchAt = &nextFetchAt
+		patch.NextFetchAt = new(old.NextFetchAt + int64(nextSec-old.IntervalSeconds)*1000)
 	}
 
 	if rawCh, exists := body["channelIds"]; exists {
@@ -956,8 +933,7 @@ func (s *server) enqueueFeedRefresh(ctx context.Context, feed db.Feed) (refreshF
 	if !feed.Enabled {
 		return refreshFeedResult{}, &APIError{Status: http.StatusConflict, Code: "FEED_DISABLED", Message: "请先启用订阅源"}
 	}
-	ts := s.now()
-	if err := s.services.Queue.Enqueue(ctx, db.Job{Type: db.JobTypeFetchFeed, FeedID: feed.ID}, &ts); err != nil {
+	if err := s.services.Queue.Enqueue(ctx, db.Job{Type: db.JobTypeFetchFeed, FeedID: feed.ID}, new(s.now())); err != nil {
 		return refreshFeedResult{}, err
 	}
 	return refreshFeedResult{
@@ -1019,8 +995,7 @@ func (s *server) handleListChannels(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]map[string]any, 0, len(rows))
 	for i := range rows {
-		st := rows[i].ChannelStats
-		pc, err := s.buildPublicChannel(r.Context(), rows[i].Channel, &st)
+		pc, err := s.buildPublicChannel(r.Context(), rows[i].Channel, &rows[i].ChannelStats)
 		if err != nil {
 			writeAPIError(w, err)
 			return

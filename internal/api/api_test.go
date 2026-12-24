@@ -53,10 +53,26 @@ func openTestRepos(t *testing.T) *db.Repositories {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.Close() })
-	if err := d.Migrate(context.Background()); err != nil {
+	if err := d.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	return db.NewRepositories(d)
+}
+
+func assertAPISecurityHeaders(t *testing.T, h http.Header) {
+	t.Helper()
+	want := map[string]string{
+		"X-Content-Type-Options":       "nosniff",
+		"Referrer-Policy":              "strict-origin-when-cross-origin",
+		"Cross-Origin-Resource-Policy": "same-origin",
+		"X-Frame-Options":              "DENY",
+		"Cache-Control":                "no-store",
+	}
+	for k, v := range want {
+		if got := h.Get(k); got != v {
+			t.Errorf("header %s = %q, want %q", k, got, v)
+		}
+	}
 }
 
 func doReq(h http.Handler, method, target string, body any, headers map[string]string) *httptest.ResponseRecorder {
@@ -145,10 +161,12 @@ func TestAPIAuthSessionCSRFAndValidationContract(t *testing.T) {
 		return doReq(h, method, "http://localhost/api"+path, body, hdrs)
 	}
 
-	// Wrong Bearer token -> 401; Cache-Control: no-store.
-	if r := authReq("GET", "/status", nil, "wrong"); r.Code != 401 {
-		t.Fatalf("expected 401, got %d", r.Code)
+	// Wrong Bearer token -> 401; Cache-Control: no-store & security headers.
+	unauthRes := authReq("GET", "/status", nil, "wrong")
+	if unauthRes.Code != 401 {
+		t.Fatalf("expected 401, got %d", unauthRes.Code)
 	}
+	assertAPISecurityHeaders(t, unauthRes.Header())
 	if r := authReq("POST", "/feeds", map[string]any{"url": "https://example.com"}, "wrong"); r.Code != 401 {
 		t.Fatalf("expected 401, got %d", r.Code)
 	}
@@ -156,6 +174,7 @@ func TestAPIAuthSessionCSRFAndValidationContract(t *testing.T) {
 	if statusRes.Code != 200 || statusRes.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("unexpected /api/status: %d cc=%q", statusRes.Code, statusRes.Header().Get("Cache-Control"))
 	}
+	assertAPISecurityHeaders(t, statusRes.Header())
 
 	// Login failure sets no cookie.
 	wrongLogin := doReq(h, "POST", "http://localhost/api/session", nil, map[string]string{
@@ -181,7 +200,7 @@ func TestAPIAuthSessionCSRFAndValidationContract(t *testing.T) {
 	if strings.Contains(setCookie, "short") {
 		t.Fatalf("Set-Cookie leaked password: %q", setCookie)
 	}
-	cookiePair := strings.Split(setCookie, ";")[0]
+	cookiePair, _, _ := strings.Cut(setCookie, ";")
 
 	// Valid cookie works for GET.
 	if r := doReq(h, "GET", "http://localhost/api/status", nil, map[string]string{"Cookie": cookiePair}); r.Code != 200 {
@@ -227,12 +246,12 @@ func TestAPIAuthSessionCSRFAndValidationContract(t *testing.T) {
 		t.Fatalf("expected 401 after password rotation, got %d", r.Code)
 	}
 
-	// Logout clears cookie with Max-Age=0 and enforces same-origin.
+	// Logout clears cookie with Max-Age=0, sets Clear-Site-Data (without storage), and enforces same-origin.
 	if r := doReq(h, "DELETE", "http://localhost/api/session", nil, map[string]string{
 		"Cookie": cookiePair,
 		"Origin": "http://evil.example",
-	}); r.Code != 403 {
-		t.Fatalf("expected 403 on cross-origin logout, got %d", r.Code)
+	}); r.Code != 403 || r.Header().Get("Clear-Site-Data") != "" {
+		t.Fatalf("expected 403 without Clear-Site-Data on cross-origin logout, got %d csd=%q", r.Code, r.Header().Get("Clear-Site-Data"))
 	}
 	logout := doReq(h, "DELETE", "http://localhost/api/session", nil, map[string]string{
 		"Cookie": cookiePair,
@@ -241,6 +260,10 @@ func TestAPIAuthSessionCSRFAndValidationContract(t *testing.T) {
 	if logout.Code != 204 || !strings.Contains(logout.Header().Get("Set-Cookie"), "Max-Age=0") {
 		t.Fatalf("unexpected logout response: %d cookie=%q", logout.Code, logout.Header().Get("Set-Cookie"))
 	}
+	if got := logout.Header().Get("Clear-Site-Data"); got != `"cookies", "cache"` {
+		t.Fatalf("expected Clear-Site-Data=%q, got %q", `"cookies", "cache"`, got)
+	}
+	assertAPISecurityHeaders(t, logout.Header())
 
 	// HTTPS login sets Secure attribute.
 	secLogin := doReq(h, "POST", "https://example.com/api/session", nil, map[string]string{
@@ -317,7 +340,7 @@ func TestAPIAuthSessionCSRFAndValidationContract(t *testing.T) {
 }
 
 func TestAPIRelayFullLifecycle(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	repos := openTestRepos(t)
 	masterKey := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("r", 32)))
 	secrets, _ := core.NewSecretStore(masterKey)
@@ -335,7 +358,7 @@ func TestAPIRelayFullLifecycle(t *testing.T) {
 		}
 		var b strings.Builder
 		b.WriteString(`<rss version="2.0"><channel><title>样例源</title><link>https://relay.example/</link>`)
-		for i := 0; i < n; i++ {
+		for i := range n {
 			title := fmt.Sprintf("Deno %d", i)
 			if i == 2 {
 				title = "other 2"
@@ -592,11 +615,9 @@ func TestAPIRelayFullLifecycle(t *testing.T) {
 	}
 
 	// PATCH feed: URL change resets cache/errors, intervalMinutes=null resets customInterval.
-	etag := `"v-old"`
-	oldErr := "旧错误"
 	_ = repos.Feeds.UpdateFetch(ctx, feedID, db.FeedFetchPatch{
-		ETag:         db.Some(&etag),
-		LastError:    db.Some(&oldErr),
+		ETag:         db.Some(new(`"v-old"`)),
+		LastError:    db.Some(new("旧错误")),
 		FailureCount: db.Some(3),
 	}, nil)
 	editedFeed := callJSON("PATCH", "/feeds/"+feedID, map[string]any{

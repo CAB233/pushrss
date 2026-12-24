@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -60,12 +61,11 @@ func signPayload(payload, secret string) string {
 }
 
 func verifySignedSession(cookieVal, secret string, nowMs int64) bool {
-	dot := strings.LastIndexByte(cookieVal, '.')
-	if dot <= 0 || dot >= len(cookieVal)-1 {
+	payload, sig, ok := strings.CutLast(cookieVal, ".")
+	if !ok || payload == "" || sig == "" {
 		return false
 	}
-	payload := cookieVal[:dot]
-	suppliedSig, err := base64.RawURLEncoding.DecodeString(cookieVal[dot+1:])
+	suppliedSig, err := base64.RawURLEncoding.DecodeString(sig)
 	if err != nil {
 		return false
 	}
@@ -94,8 +94,8 @@ func requestScheme(r *http.Request) string {
 		return "https"
 	}
 	if proto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); proto != "" {
-		first := strings.TrimSpace(strings.Split(proto, ",")[0])
-		if strings.EqualFold(first, "https") {
+		first, _, _ := strings.Cut(proto, ",")
+		if strings.EqualFold(strings.TrimSpace(first), "https") {
 			return "https"
 		}
 	}
@@ -103,13 +103,11 @@ func requestScheme(r *http.Request) string {
 }
 
 func requestHost(r *http.Request) string {
-	if r.Host != "" {
-		return r.Host
+	var urlHost string
+	if r.URL != nil {
+		urlHost = r.URL.Host
 	}
-	if r.URL != nil && r.URL.Host != "" {
-		return r.URL.Host
-	}
-	return "localhost"
+	return cmp.Or(r.Host, urlHost, "localhost")
 }
 
 func isLocalHostname(hostport string) bool {

@@ -2,6 +2,7 @@ package web_test
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,26 @@ import (
 
 	"pushrss/internal/web"
 )
+
+func assertStaticSecurityHeaders(t *testing.T, h http.Header) {
+	t.Helper()
+	want := map[string]string{
+		"X-Content-Type-Options":       "nosniff",
+		"Referrer-Policy":              "strict-origin-when-cross-origin",
+		"Cross-Origin-Opener-Policy":   "same-origin",
+		"Cross-Origin-Resource-Policy": "same-origin",
+		"X-Frame-Options":              "DENY",
+		"Permissions-Policy":           "camera=(), geolocation=(), microphone=()",
+	}
+	for k, v := range want {
+		if got := h.Get(k); got != v {
+			t.Errorf("header %s = %q, want %q", k, got, v)
+		}
+	}
+	if csp := h.Get("Content-Security-Policy"); csp != "" {
+		t.Errorf("unexpected Content-Security-Policy header: %q", csp)
+	}
+}
 
 func TestAssetHandlerStaticAndSPAFallback(t *testing.T) {
 	fsys := fstest.MapFS{
@@ -27,27 +48,38 @@ func TestAssetHandlerStaticAndSPAFallback(t *testing.T) {
 		t.Fatalf("NewFSHandler failed: %v", err)
 	}
 
-	// Root returns index.html with no-cache.
+	// Root returns index.html with no-cache and security headers.
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
 	if rec.Code != 200 || rec.Header().Get("Content-Type") != "text/html; charset=utf-8" ||
 		rec.Header().Get("Cache-Control") != "no-cache" || !strings.Contains(rec.Body.String(), `id="root"`) {
 		t.Fatalf("unexpected / response: %d %+v %s", rec.Code, rec.Header(), rec.Body.String())
 	}
+	assertStaticSecurityHeaders(t, rec.Header())
 
-	// Static JS asset has immutable cache header and proper Content-Type.
+	// Static JS asset under assets/ has immutable cache header, security headers, and proper Content-Type.
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/assets/app.js", nil))
 	if rec.Code != 200 || rec.Header().Get("Content-Type") != "text/javascript; charset=utf-8" ||
 		rec.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
 		t.Fatalf("unexpected /assets/app.js: %d %+v", rec.Code, rec.Header())
 	}
+	assertStaticSecurityHeaders(t, rec.Header())
 
-	// Manifest Content-Type matches contract.
+	// Unhashed root files use no-cache and matching Content-Type.
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/site.webmanifest", nil))
-	if rec.Code != 200 || rec.Header().Get("Content-Type") != "application/manifest+json; charset=utf-8" {
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "application/manifest+json; charset=utf-8" ||
+		rec.Header().Get("Cache-Control") != "no-cache" {
 		t.Fatalf("unexpected /site.webmanifest: %d %+v", rec.Code, rec.Header())
+	}
+	assertStaticSecurityHeaders(t, rec.Header())
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/favicon.svg", nil))
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "image/svg+xml" ||
+		rec.Header().Get("Cache-Control") != "no-cache" {
+		t.Fatalf("unexpected /favicon.svg: %d %+v", rec.Code, rec.Header())
 	}
 
 	// SPA route with Accept: text/html falls back to index.html.
@@ -89,10 +121,12 @@ func TestAssetHandlerStaticAndSPAFallback(t *testing.T) {
 		t.Fatalf("expected 405, got %d allow=%q", rec.Code, rec.Header().Get("Allow"))
 	}
 
-	// Path traversal returns 404.
-	for _, p := range []string{"/../etc/passwd", "/assets/../../secret"} {
+	// Path traversal returns 404 even when Accept: text/html would otherwise trigger SPA fallback.
+	for _, p := range []string{"/../etc/passwd", "/assets/../../secret", "/../feeds"} {
+		req := httptest.NewRequest("GET", p, nil)
+		req.Header.Set("Accept", "text/html")
 		rec = httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
+		h.ServeHTTP(rec, req)
 		if rec.Code != 404 {
 			t.Fatalf("expected 404 for traversal %q, got %d", p, rec.Code)
 		}
@@ -130,10 +164,52 @@ func TestDirAndEmbeddedHandlers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewDirHandler failed: %v", err)
 	}
+	closer, ok := h.(io.Closer)
+	if !ok {
+		t.Fatalf("expected NewDirHandler to implement io.Closer")
+	}
+	t.Cleanup(func() {
+		if err := closer.Close(); err != nil {
+			t.Errorf("Close() failed: %v", err)
+		}
+	})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `id="root"`) {
 		t.Fatalf("unexpected dir handler response: %d %s", rec.Code, rec.Body.String())
+	}
+	assertStaticSecurityHeaders(t, rec.Header())
+
+	// Symlink inside web dir pointing outside root must be rejected (os.Root confinement).
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("top-secret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(dir, "leak.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "assets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(dir, "assets", "leak.js")); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"/leak.txt", "/assets/leak.js"} {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", p, nil))
+		if rec.Code != 404 {
+			t.Fatalf("expected 404 for symlink escape %q, got %d body=%q", p, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Directory whose index.html symlinks outside root must also be rejected.
+	escapeDir := t.TempDir()
+	if err := os.Symlink(outsideFile, filepath.Join(escapeDir, "index.html")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := web.NewDirHandler(escapeDir); !errors.Is(err, web.ErrIndexMissing) {
+		t.Fatalf("expected ErrIndexMissing for escaping index.html symlink, got %v", err)
 	}
 
 	// Embedded handler either serves built web/dist/index.html or cleanly returns ErrIndexMissing.
