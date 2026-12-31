@@ -42,7 +42,7 @@ jobs:
       - name: Go race tests
         run: make test-race
       - name: Go lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         env:
           CGO_ENABLED: "0"
         with:
